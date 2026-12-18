@@ -8,20 +8,24 @@ from aiplatform_ml.domain.feature_catalog import SHARED_FEATURE_SPECS
 
 
 def compute_offline_features_exact(df: pl.DataFrame) -> pl.DataFrame:
-    """Compute exact point-in-time features for all SHARED_FEATURE_SPECS using Polars rolling."""
+    """Compute exact point-in-time features for all SHARED_FEATURE_SPECS partitioned by tenant."""
+    if "tenant_id" not in df.columns:
+        raise ValueError("tenant_id column is required for tenant-isolated feature computation")
+
     if df.is_empty():
         return df.with_columns(
             [pl.lit(0.0, dtype=pl.Float32).alias(s.name) for s in SHARED_FEATURE_SPECS]
         )
 
-    base = df.sort(["entity_id", "timestamp_ms", "event_id"]).with_columns(
+    group_cols = ["tenant_id", "entity_id"]
+    base = df.sort([*group_cols, "timestamp_ms", "event_id"]).with_columns(
         pl.from_epoch(pl.col("timestamp_ms"), time_unit="ms").alias("_ts_dt")
     )
 
     r24 = base.rolling(
         index_column="_ts_dt",
         period="24h",
-        group_by="entity_id",
+        group_by=group_cols,
         closed="left",
     ).agg(
         [
@@ -33,7 +37,7 @@ def compute_offline_features_exact(df: pl.DataFrame) -> pl.DataFrame:
     r7d = base.rolling(
         index_column="_ts_dt",
         period="7d",
-        group_by="entity_id",
+        group_by=group_cols,
         closed="left",
     ).agg(
         [

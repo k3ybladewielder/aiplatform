@@ -33,6 +33,7 @@ def test_theorem2_online_offline_parity(events: list[tuple[int, float]]) -> None
     df = pl.DataFrame(
         {
             "event_id": pl.Series(list(range(n)), dtype=pl.UInt64()),
+            "tenant_id": pl.Series(["payments_fraud"] * n, dtype=pl.Utf8()),
             "entity_id": pl.Series([0] * n, dtype=pl.UInt32()),
             "timestamp_ms": pl.Series([ts for ts, _ in unique_sorted], dtype=pl.Int64()),
             "amount_brl": pl.Series([amt for _, amt in unique_sorted], dtype=pl.Float32()),
@@ -43,7 +44,7 @@ def test_theorem2_online_offline_parity(events: list[tuple[int, float]]) -> None
     online = OnlineFeatureStoreSoA(max_entities=1)
 
     for i, (ts, amt) in enumerate(unique_sorted):
-        online_vec = online.get_features(0, ts).copy()
+        online_vec = online.get_features(0, ts, tenant_id="payments_fraud").copy()
         offline_vec = np.array(
             [
                 offline["cust_tx_count_24h"][i],
@@ -53,7 +54,7 @@ def test_theorem2_online_offline_parity(events: list[tuple[int, float]]) -> None
             dtype=np.float32,
         )
         np.testing.assert_allclose(online_vec, offline_vec, rtol=1e-4, atol=1e-4)
-        online.ingest(0, ts, amt)
+        online.ingest(0, ts, amt, tenant_id="payments_fraud")
 
 
 def test_skew_impact_experiment() -> None:
