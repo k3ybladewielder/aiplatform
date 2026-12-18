@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PredictionContract",
+  "type": "object",
+  "required": ["request_id", "tenant_id", "entity_id", "zone_id", "timestamp_epoch_ms", "features"],
+  "properties": {
+    "request_id": { "type": "string", "minLength": 1 },
+    "tenant_id": { "type": "string", "enum": ["payments_fraud", "credit_risk"] },
+    "entity_id": { "type": "integer", "minimum": 0 },
+    "zone_id": { "type": "integer", "minimum": 0, "maximum": 11 },
+    "timestamp_epoch_ms": { "type": "integer", "minimum": 0 },
+    "features": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false
+}
