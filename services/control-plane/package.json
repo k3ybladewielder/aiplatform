@@ -1,0 +1,25 @@
+{
+  "name": "@aiplatform/control-plane",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:cov": "vitest run --coverage",
+    "build": "tsc",
+    "start": "bun run src/index.ts",
+    "demo": "bun run src/demo.ts",
+    "load": "bun run tests/load_http_bench.ts"
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@ts-model-checker/core": "^0.1.0",
+    "@vitest/coverage-v8": "^2.1.9",
+    "fast-check": "^3.22.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4"
+  }
+}
