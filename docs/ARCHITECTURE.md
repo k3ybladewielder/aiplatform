@@ -1,129 +1,131 @@
-# Arquitetura da Plataforma — `aiplatform` (Do Negócio ao Hardware)
+> **Language / Idioma / 语言:** **English** | [Português (PT-BR)](ARCHITECTURE.pt-BR.md) | [简体中文 (ZH-CN)](ARCHITECTURE.zh-CN.md)
 
-> Este documento explica a arquitetura da plataforma de **Inteligência Artificial (IA)** e **Machine Learning Operations (MLOps)** da empresa fictícia **XYZ** (Fintech de Pagamentos, Crédito e Conta Digital), partindo da visão mais simples e abstrata até os detalhes internos de código, memória e processador.
+# Platform Architecture — `aiplatform` (From Business to Hardware)
+
+> This document explains the architecture of the **Artificial Intelligence (AI)** and **Machine Learning Operations (MLOps)** platform for the fictional company **XYZ** (a Payments, Credit, and Digital Account Fintech), moving from the highest-level business abstraction down to internal code, memory, and CPU details.
 
 ---
 
-## Nível 1 — Visão Executiva: O que é a Plataforma e Quem a Usa?
+## Level 1 — Executive Overview: What Is the Platform and Who Uses It?
 
-Imagine uma Fintech com dezenas de times de tecnologia (*squads*). Sem uma plataforma central, cada time constrói do zero seus próprios scripts de dados, servidores de modelos e integrações com modelos de linguagem (**Large Language Models — LLMs**). Isso gera lentidão, erros silenciosos em produção e riscos de segurança.
+Imagine a Fintech with dozens of engineering teams (*squads*). Without a central platform, every team builds its own data scripts, model servers, and **Large Language Model (LLM)** integrations from scratch. That leads to slow delivery, silent production bugs, and security risks.
 
-A plataforma `aiplatform` resolve isso centralizando **três públicos internos (tenants)** em uma infraestrutura compartilhada e isolada:
+The `aiplatform` platform solves this by centralizing **three internal audiences (tenants)** on a shared, isolated infrastructure:
 
-1. **`payments_fraud` (Fraude em Pagamentos):** decide em **milissegundos**, durante um pagamento com cartão ou Pix, se a transação é legítima ou fraudulenta.
-2. **`credit_risk` (Risco de Crédito):** avalia concessão de crédito e limites para clientes Pessoa Física (PF) e Pessoa Jurídica (PJ).
-3. **`internal_ops_agent` (Assistente Interno de Operações):** ajuda funcionários de *backoffice* e conciliação a investigar repasses e abrir contestações, com regras rígidas de segurança para ninguém acessar ferramentas ou dados sem permissão.
+1. **`payments_fraud`:** decides in **milliseconds**, during a card or Pix payment, whether a transaction is legitimate or fraudulent.
+2. **`credit_risk`:** evaluates credit underwriting and limits for individual (PF) and business (PJ) customers.
+3. **`internal_ops_agent`:** assists back-office and reconciliation analysts in investigating settlements and opening disputes, under strict security rules so nobody can access unauthorized tools or data.
 
 ```mermaid
 flowchart LR
-    A["Pagamento / Crédito\nAnalista Interno"] --> B["Control Plane\n(TypeScript)"]
-    B -->|"ML síncrono\n(Fraude / Crédito)"| C["ML Engine\n(Python + ONNX)"]
-    B -->|"Agentes Internos\n(RBAC + Guardrails)"| D["Gateways Seguros\n(MCP + Model)"]
-    C --> E["Feature Store\nem Memória (SoA)"]
-    C --> F["Monitor de Drift\n(12 Zonas RMSP)"]
+    A["Payment / Credit\nInternal Analyst"] --> B["Control Plane\n(TypeScript)"]
+    B -->|"Synchronous ML\n(Fraud / Credit)"| C["ML Engine\n(Python + ONNX)"]
+    B -->|"Internal Agents\n(RBAC + Guardrails)"| D["Secure Gateways\n(MCP + Model)"]
+    C --> E["In-Memory Feature Store\n(SoA)"]
+    C --> F["Drift Monitor\n(12 RMSP Zones)"]
 ```
 
 ---
 
-## Nível 2 — Por que Dois Serviços? (`control-plane` em TypeScript + `ml-engine` em Python)
+## Level 2 — Why Two Services? (`control-plane` in TypeScript + `ml-engine` in Python)
 
-A plataforma é dividida em dois serviços que conversam por contratos explícitos (`contracts/prediction.schema.json`), cada um na linguagem em que entrega o melhor resultado:
+The platform is split into two services that communicate via explicit contracts (`contracts/prediction.schema.json`), each written in the language where it delivers the strongest guarantees:
 
-| Serviço | Linguagem | Responsabilidade Principal | Por que essa linguagem? |
+| Service | Language | Core Responsibility | Why This Language? |
 | :--- | :--- | :--- | :--- |
-| **`services/control-plane`** | **TypeScript** (`strict: true`) | Porta de entrada, regras de acesso (**Role-Based Access Control — RBAC**), máquina de estados de deploy (*Shadow/Canary/Rollback*), *guardrails* de **Lei Geral de Proteção de Dados (LGPD)** e gateways de agentes. | Sistema de tipos forte que bloqueia estados inválidos já na compilação e ecossistema nativo para APIs, JSON Schema (`Zod`) e verificação formal (`@ts-model-checker/core`). |
-| **`services/ml-engine`** | **Python 3.10** (`uv`) | Geração/processamento de dados em lote, cálculo de variáveis (*features*), treino de modelos (`scikit-learn`), exportação **Open Neural Network Exchange (ONNX)**, inferência rápida e cálculo paralelo de *drift*. | Ecossistema líder em dados e ML (**Polars**, **DuckDB**, **NumPy**, **Numba**, **ONNX Runtime**). |
+| **`services/control-plane`** | **TypeScript** (`strict: true`) | Entrypoint gateway, access rules (**Role-Based Access Control — RBAC**), deployment state machine (*Shadow/Canary/Rollback*), **LGPD** privacy guardrails, and agent gateways. | Strong type system that makes invalid states unrepresentable at compile time, plus a native ecosystem for APIs, JSON Schema (`Zod`), and formal verification (`@ts-model-checker/core`). |
+| **`services/ml-engine`** | **Python 3.10** (`uv`) | Batch data generation/processing, feature engineering, model training (`scikit-learn`), **Open Neural Network Exchange (ONNX)** export, low-latency inference, and parallel drift computation. | Leading ecosystem for data and ML (**Polars**, **DuckDB**, **NumPy**, **Numba**, **ONNX Runtime**). |
 
-### Como os Dois Lados Evitam Erros de Comunicação (*Schema Drift*)
-Em vez de cada serviço inventar suas próprias regras de entrada, ambos seguem o contrato único [prediction.schema.json](../contracts/prediction.schema.json):
-* O **TypeScript** valida a entrada com `Zod`.
-* O **Python** valida na borda do `FastAPI` (`effects/api.py`) com `Pydantic`.
-* Se um campo obrigatório faltar ou um `tenant_id` não existir, a requisição é barrada antes de tocar o modelo.
+### How Both Sides Prevent Communication Errors (*Schema Drift*)
+Instead of each service inventing its own input rules, both adhere to the single contract [prediction.schema.json](../contracts/prediction.schema.json):
+* **TypeScript** validates incoming payloads with `Zod`.
+* **Python** validates at the `FastAPI` boundary (`effects/api.py`) with `Pydantic`.
+* If a required field is missing or a `tenant_id` does not exist, the request is rejected before touching the model.
 
 ---
 
-## Nível 3 — Fluxos Principais da Plataforma (Diagramas de Sequência e Estado)
+## Level 3 — Core Platform Flows (Sequence & State Diagrams)
 
-### 3.1 Fluxo de Predição Síncrona (`< 50 ms p99`) com Orçamento Dividido
-Quando ocorre um pagamento ou pedido de crédito, o pedido atravessa o sistema dentro de um orçamento rigoroso de tempo (**Service Level Agreement — SLA** de `p99 < 50 ms`, ou seja, 99% das requisições respondem em menos de 50 milissegundos):
+### 3.1 Synchronous Prediction Flow (`< 50 ms p99`) with Split Latency Budget
+When a payment or credit request occurs, it traverses the system within a strict time budget (**Service Level Agreement — SLA** of `p99 < 50 ms`, meaning 99% of requests respond in under 50 milliseconds):
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant App as "Cliente\n(Checkout/Crédito)"
+    participant App as "Client\n(Checkout/Credit)"
     participant CP as "Control Plane TS\n(<= 8 ms)"
-    participant IPC as "IPC Local\n(<= 3 ms)"
+    participant IPC as "Local IPC\n(<= 3 ms)"
     participant ML as "ML Worker Python\n(<= 10 ms)"
     participant FS as "Feature Store\n(SoA)"
     participant ORT as "ONNX Runtime\n(CPU)"
 
     App->>CP: POST /predict (tenant, entity, zone)
-    CP->>CP: Canary por hash (request_id)
+    CP->>CP: Hash-based Canary (request_id)
     CP->>IPC: Payload (prediction.schema.json)
     IPC->>ML: FastAPI (PredictionRequest)
     ML->>FS: get_features(entity_id, ts)
-    FS-->>ML: Vetor float32 (24h / 7d)
-    ML->>ORT: predict_one(buffer float32)
+    FS-->>ML: float32 vector (24h / 7d)
+    ML->>ORT: predict_one(float32 buffer)
     ORT-->>ML: Score [0.0 .. 1.0]
     ML-->>CP: PredictionResponse
-    CP-->>App: Resposta (< 50 ms p99)
+    CP-->>App: Response (< 50 ms p99)
 ```
 
-### 3.2 Ciclo de Vida Governado de Modelos (Prevenindo Deploys Inseguros)
-Um modelo nunca vai direto do notebook do cientista de dados para os clientes reais. No módulo [lifecycle.ts](../services/control-plane/src/domain/lifecycle.ts), cada estágio é um tipo diferente em TypeScript — é **impossível compilar código** que pule etapas:
+### 3.2 Governed Model Lifecycle (Preventing Unsafe Deployments)
+A model never goes straight from a data scientist's notebook to real customers. In [lifecycle.ts](../services/control-plane/src/domain/lifecycle.ts), each stage is a distinct TypeScript type — it is **impossible to compile code** that skips stages:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Draft: Treino concluído
+    [*] --> Draft: Training complete
     Draft --> Validated: ModelCard (AUC > 0.5)
-    Validated --> Shadow: Espelhamento
-    Shadow --> Canary: p99 < 50ms e paridade
-    Canary --> Production: Aprovado
-    Shadow --> RolledBack: SLA / Drift crítico
-    Canary --> RolledBack: SLA / Drift crítico
-    Production --> RolledBack: SLA / Drift crítico
+    Validated --> Shadow: Traffic mirroring
+    Shadow --> Canary: p99 < 50ms & parity
+    Canary --> Production: Approved
+    Shadow --> RolledBack: Critical SLA / Drift
+    Canary --> RolledBack: Critical SLA / Drift
+    Production --> RolledBack: Critical SLA / Drift
 ```
 
-### 3.3 Fluxo Seguro de Assistentes Internos (`internal_ops_agent`)
-Funcionários internos usam assistentes para consultar repasses ou abrir disputas. A segurança funciona no modelo **Default-Deny** (tudo é proibido por padrão, salvo autorização explícita):
+### 3.3 Secure Internal Assistant Flow (`internal_ops_agent`)
+Internal employees use assistants to query merchant settlements or open disputes. Security operates on a **Default-Deny** model (everything is forbidden by default unless explicitly authorized):
 
 ```mermaid
 flowchart TD
-    U["Analista Interno\nenvia prompt"] --> G["Guardrails\n(guardrails.ts)"]
-    G -->|"Prompt Injection"| B1["Bloqueio\nimediato"]
-    G -->|"Texto limpo"| R["Redação PII LGPD\n(CPF, CNPJ, Pix)"]
-    R --> MG["Model Gateway\n(Saldo FinOps >= 0)"]
+    U["Internal Analyst\nsubmits prompt"] --> G["Guardrails\n(guardrails.ts)"]
+    G -->|"Prompt Injection"| B1["Immediate\nblock"]
+    G -->|"Clean text"| R["LGPD PII Redaction\n(CPF, CNPJ, Pix)"]
+    R --> MG["Model Gateway\n(FinOps Balance >= 0)"]
     MG --> RBAC["RBAC Gate\n(rbac.ts)"]
-    RBAC -->|"Sem permissão"| B2["Negado\n(RBAC_DENIED)"]
-    RBAC -->|"AuthorizedToolCall"| MCP["MCP Gateway\n(Zod + Executa)"]
+    RBAC -->|"Unauthorized"| B2["Denied\n(RBAC_DENIED)"]
+    RBAC -->|"AuthorizedToolCall"| MCP["MCP Gateway\n(Zod + Execute)"]
 ```
 
 ---
 
-## Nível 4 — Paradigmas de Engenharia Dentro do Código
+## Level 4 — Engineering Paradigms Inside the Codebase
 
-Para manter o código previsível, fácil de testar e rápido em hardware modesto, usamos três paradigmas complementares:
+To keep the code predictable, easy to test, and fast on modest hardware, we apply three complementary paradigms:
 
-1. **Data-Oriented Programming (DOP) — No pipeline de dados Python:**
-   * **`domain/`**: guarda apenas definições puras (constantes, contratos de schema, `FeatureSpec`, `Result`). **Zero leitura de disco ou rede.**
-   * **`transformations/`**: funções puras que recebem dados e devolvem novos dados (`LazyFrame -> LazyFrame`), sem efeitos colaterais (ex.: `bronze_to_silver` em [silver.py](../services/ml-engine/src/aiplatform_ml/transformations/silver.py), `compute_offline_features_exact` em [features.py](../services/ml-engine/src/aiplatform_ml/transformations/features.py)).
-   * **`effects/`**: única camada autorizada a ler/gravar arquivos Parquet, consultar DuckDB ou expor APIs HTTP (`io.py`, `simulator_io.py`, `trainer.py`, `api.py`).
-   * Essa separação é garantida automaticamente pela ferramenta `import-linter` (se alguém tentar importar `effects` ou `pandas` dentro de `domain/`, o build quebra).
+1. **Data-Oriented Programming (DOP) — In the Python data pipeline:**
+   * **`domain/`**: holds only pure definitions (constants, schema contracts, `FeatureSpec`, `Result`). **Zero disk or network I/O.**
+   * **`transformations/`**: pure functions that take data and return new data (`LazyFrame -> LazyFrame`), with no side effects (e.g., `bronze_to_silver` in [silver.py](../services/ml-engine/src/aiplatform_ml/transformations/silver.py), `compute_offline_features_exact` in [features.py](../services/ml-engine/src/aiplatform_ml/transformations/features.py)).
+   * **`effects/`**: the only layer permitted to read/write Parquet files, query DuckDB, or expose HTTP APIs (`io.py`, `simulator_io.py`, `trainer.py`, `api.py`).
+   * This separation is automatically enforced by `import-linter` (if anyone tries to import `effects` or `pandas` inside `domain/`, the build fails).
 
-2. **Theorem-Oriented Programming (TOP) — Nos contratos e governança:**
-   * Antes de implementar, definimos invariantes (ex.: *saldo FinOps nunca fica negativo*, *analista de operações nunca aprova crédito*, *vetor online = vetor offline dentro de `1e-5`*).
-   * No TypeScript, usamos **capability tokens** (`AuthorizedToolCall`) e **model checking formal** via `@ts-model-checker/core` (`verifySpec`), que explora matematicamente todos os estados possíveis do protocolo RBAC sem depender da criação manual de usuários fictícios, além de auditar logs com `validateExecutionTrace()`.
+2. **Theorem-Oriented Programming (TOP) — In contracts and governance:**
+   * Before implementing, we define invariants (e.g., *FinOps balance never goes negative*, *operations analysts never approve credit*, *online vector = offline vector within `1e-5`*).
+   * In TypeScript, we use **capability tokens** (`AuthorizedToolCall`) and **formal model checking** via `@ts-model-checker/core` (`verifySpec`), which mathematically explores every reachable state of the RBAC protocol without relying on manually constructed dummy users, and audits logs via `validateExecutionTrace()`.
 
-3. **Data-Oriented Design (DOD) — No caminho crítico (`engine/`):**
-   * Ao contrário da programação orientada a objetos tradicional (muitos objetos espalhados na memória RAM), o núcleo `engine/` organiza os dados em **Structure of Arrays (SoA)**: vetores contíguos compactos de números (`float32`, `int64`, `uint8`).
+3. **Data-Oriented Design (DOD) — On the critical path (`engine/`):**
+   * Unlike traditional object-oriented programming (many scattered objects on the heap), the `engine/` core organizes data as a **Structure of Arrays (SoA)**: compact, contiguous numeric vectors (`float32`, `int64`, `uint8`).
 
 ---
 
-## Nível 5 — Camada Low-Level: Memória, Cache L3 e Processador
+## Level 5 — Low-Level Layer: Memory, L3 Cache, and CPU
 
-O projeto foi otimizado para rodar localmente no hardware descrito em [MACHINE.md](../.docs/MACHINE.md): **Intel Core i5-1235U** (12 threads, cache L3 de `12 MiB`) e **`~5–7 GiB` de RAM livre**, sem GPU dedicada.
+The project was tuned to run locally on the hardware described in [MACHINE.md](../.docs/MACHINE.md): **Intel Core i5-1235U** (12 threads, `12 MiB` L3 cache) and **`~5–7 GiB` of free RAM**, with no dedicated GPU.
 
-* **Por que proibimos `pandas`:** `pandas` cria objetos Python pesados e cópias implícitas que multiplicam o uso de RAM. Usamos **Polars** (processamento colunar em Rust com execução preguiçosa/*streaming*), **DuckDB** e **Parquet comprimido com `zstd`**.
-* **Feature Store Online em SoA (`engine/feature_store_soa.py`):** guarda histórico numérico em matrizes contíguas `float32`/`int64` e escreve o resultado de cada consulta em um buffer pré-alocado (`self._out_buf`), evitando criar novos objetos a cada requisição.
-* **Inferência `ONNX Runtime` (`engine/inference_ort.py`):** o modelo `HistGradientBoostingClassifier` é compilado para um grafo `.onnx` leve executado em C++ com buffer de entrada reutilizável (`intra_op_num_threads=2`), evitando troca excessiva de contexto entre núcleos P-core e E-core.
-* **Monitor de Drift em Paralelo (`engine/drift_kernels.py`):** calcula o **Population Stability Index (PSI)** nas **12 zonas da Grande São Paulo (RMSP)** usando `@njit(parallel=True)` do **Numba** (compilado para código de máquina nativo nas 12 threads). Os histogramas das 12 zonas (`12 × 10 × float32 = 480 bytes`) cabem inteiros dentro do cache L1/L2/L3 do processador, evitando idas lentas à memória RAM principal.
+* **Why we forbid `pandas`:** `pandas` creates heavy Python objects and implicit copies that multiply RAM usage. We use **Polars** (columnar Rust execution with lazy/streaming pipelines), **DuckDB**, and **`zstd`-compressed Parquet**.
+* **Online Feature Store in SoA (`engine/feature_store_soa.py`):** stores numeric history in contiguous `float32`/`int64` matrices partitioned by `tenant_id` under a `threading.Lock`, returning safe buffer copies.
+* **`ONNX Runtime` Inference (`engine/inference_ort.py`):** the `HistGradientBoostingClassifier` is compiled into a lightweight `.onnx` graph executed in C++ with a reusable input buffer (`intra_op_num_threads=2`), loaded directly from `SHA-256`-verified bytes.
+* **Parallel Drift Monitor (`engine/drift_kernels.py`):** computes the **Population Stability Index (PSI)** across the **12 Greater São Paulo (RMSP) zones** using `@njit(parallel=True)` from **Numba** (compiled to native machine code across all 12 threads). The histograms for all 12 zones (`12 × 10 × float32 = 480 bytes`) fit entirely inside the CPU L1/L2/L3 cache, avoiding slow trips to main RAM.
