@@ -1,0 +1,76 @@
+# Catálogo de Testes, Qualidade & Interpretação de Resultados — `aiplatform`
+
+> **Última rodada verificada:** `2026-12-18T16:16:35-03:00` · **Ambiente:** POC Local-First ([MACHINE.md](../.docs/MACHINE.md)) · **Comandos de execução:** [HOW-TO-TEST.md](./HOW-TO-TEST.md).
+
+Este documento cataloga **todos os testes originais e os novos testes adicionados** (baseados em `quality-testing`), explica **o que cada métrica mede**, **como interpretar seus valores** e **o significado exato dos resultados observados hoje**.
+
+---
+
+## 1. Visão Geral da Última Rodada (`2026-12-18`)
+
+| Categoria | Serviço | Ferramenta / Arquivo | Resultado de Hoje | Meta / Gate |
+| :--- | :--- | :--- | :--- | :---: |
+| **Lint & Complexidade (`C901`)** | Python | `ruff check src tests` | **All checks passed** (`CC <= 10`) | 0 erros |
+| **Tipagem Estrita** | Python | `mypy src tests` (`--strict`) | **0 erros** em `29` arquivos | 0 erros |
+| **Pureza Arquitetural (DOP)** | Python | `lint-imports` | **2 contratos mantidos, 0 quebrados** (`41` arquivos) | 0 violações |
+| **SAST (Segurança Estática)** | Python | `bandit -r src/` | **0 vulnerabilidades** | 0 médias/altas |
+| **Código Morto (Dead Code)** | Python | `vulture src/ --min-confidence=80` | **0 ocorrências** | 0 |
+| **Testes + Branch Coverage** | Python | `pytest --cov=src --cov-branch` | **10 passed · `90.43%` branch coverage** | `>= 80%` |
+| **Teste de Mutação** | Python | `mutmut` (`validation.py`) | **8/9 mutantes mortos (`88.9%`)** | `>= 70%` |
+| **Tipagem Estrita (TOP)** | TypeScript | `tsc --noEmit` (`strict: true`) | **0 erros** | 0 erros |
+| **Testes + Coverage (`v8`)** | TypeScript | `vitest run --coverage` | **4 arquivos, 11 passed · `97.81%` stmts / `88.50%` branch** | `>= 80%` |
+| **Verificação Formal (TLA+)** | TypeScript | `@ts-model-checker/core` | **`PASSED`** (`RbacDefaultDeny` + `validateExecutionTrace`) | `PASSED` |
+| **Carga HTTP Concorrente** | TS → Python | `bun run load` (`load_http_bench.ts`) | **`438.7 req/s`** (`p50=33.42ms`, `p99=147.10ms`) | `>= 385,8 req/s` |
+| **Benchmark Núcleo DOD/ONNX** | Python | `tests/bench_engine.py` | **`0.160 ms p99`** (`13.895 req/s`) · Drift `1M`: **`28.3 ms`** | `< 10 ms` worker |
+
+---
+
+## 2. Todos os Testes Implementados (O Que Cada Um Faz)
+
+### 2.1 Testes Originais das Fases 1–5
+1. **[test_phase1_silver.py](../services/ml-engine/tests/test_phase1_silver.py) (Propriedades DOP — `Hypothesis`):** Gera dezenas de lotes aleatórios de transações e prova que `bronze_to_silver` sempre respeita `SILVER_EVENTS_SCHEMA`, remove duplicatas por `event_id` e mantém `day_of_year` (`1..365`) e `hour_of_day` (`0..23`) válidos.
+2. **[test_phase2_parity.py](../services/ml-engine/tests/test_phase2_parity.py) (Paridade Online/Offline + Impacto de *Skew*):** Usa `Hypothesis` (`test_theorem2_online_offline_parity`) para provar que `OnlineFeatureStoreSoA` e `compute_offline_features_exact` produzem o mesmo vetor dentro de `1e-4` (`float32`), e (`test_skew_impact_experiment`) comprova que injetar *skew* proposital derruba a AUC do `HistGradientBoostingClassifier` em mais de `0.10`.
+3. **[test_phase3_onnx.py](../services/ml-engine/tests/test_phase3_onnx.py) (Exportação ONNX + Latência CPU):** Treina o modelo, exporta para `.onnx` via `skl2onnx` + `model_card.json` e mede 100 inferências reais no `OnnxWorker` garantindo `p99 < 10 ms`.
+4. **[test_phase4_drift.py](../services/ml-engine/tests/test_phase4_drift.py) (Drift Regional Localizado + Proxies):** Injeta choque apenas na Zona Leste (`zone=1`) e ABC (`zone=6`), provando `PSI > 0.25` e `KS p-value < 0.01` nessas zonas enquanto todas as outras 10 permanecem estáveis (`PSI < 0.10`).
+5. **[lifecycle.canary.test.ts](../services/control-plane/tests/lifecycle.canary.test.ts) (FSM & Roteamento Canary):** Valida a promoção `Draft → Validated → Shadow → Canary → Production`, estabilidade do hash em `[0, 99]` (`fast-check`) e *rollback* automático quando `p99 >= 50 ms`.
+6. **[gateway.security.test.ts](../services/control-plane/tests/gateway.security.test.ts) (Segurança Agêntica & LGPD):** Valida bloqueio de *prompt injection*, redação de CPF/CNPJ/Pix/PAN, isolamento cross-tenant no `IsolatedContextManager`, RBAC *Default-Deny* e conservação do saldo FinOps (`>= 0` via `fast-check`).
+7. **[contracts.top.test.ts](../services/control-plane/tests/contracts.top.test.ts) (Verificação Formal `@ts-model-checker/core`):** Executa busca exaustiva em grafo de estados (estilo TLA+) sobre o modelo `RbacDefaultDeny`, gera `.tla` e valida logs reais com `validateExecutionTrace()`.
+
+### 2.2 Novos Testes Adicionados via `quality-testing`
+8. **[test_contract_and_coverage.py](../services/ml-engine/tests/test_contract_and_coverage.py) (Regressão de Contrato + Cobertura de Borda):** Verifica que `PredictionRequest` (`Pydantic`) continua 100% sincronizado com [prediction.schema.json](../contracts/prediction.schema.json) e exercita caminhos de erro (`Err(SchemaValidationError)`, arquivos ausentes no `scan_parquet`, DataFrames vazios, eviction do ring-buffer no `OnlineFeatureStoreSoA`, worker desconhecido `404` no `FastAPI` e execução ponta a ponta de `_cmd_generate`).
+9. **[e2e.routing.test.ts](../services/control-plane/tests/e2e.routing.test.ts) (Contrato Cruzado TS + E2E HTTP):** Valida sincronia do [prediction.schema.json](../contracts/prediction.schema.json) com o `Zod` em TypeScript (`400` para `zone_id=99`), exercita todas as rotas HTTP de `handleRequest` (`/health`, `/predict`, `/agent/chat`, `/agent/tool`, `404`) e todos os ramos de rejeição de `lifecycle.ts` e `drift-rollback-policy.ts`.
+10. **Análises Estáticas de Qualidade & Segurança:** Complexidade Ciclomática (`ruff C901 <= 10`) garantindo funções curtas e testáveis; SAST (`bandit`) buscando vulnerabilidades em Python (ex.: SQL injection, `eval`, segredos); e Dead Code (`vulture`) identificando funções, variáveis ou imports sem uso.
+11. **Teste de Mutação (`mutmut`):** Altera operadores do código (`==` → `!=`, `if A:` → `if not A:`) para medir se os testes realmente detectam defeitos sutis.
+12. **Carga HTTP Concorrente ([load_http_bench.ts](../services/control-plane/tests/load_http_bench.ts) & [load_k6.js](../services/control-plane/tests/load_k6.js)):** Dispara lotes simultâneos (`concurrency=20`) através de HTTP real (`Control Plane TS → FastAPI Python`) para medir comportamento sob fila de rede.
+13. **CI Quality Gate ([quality-gate.yml](../.github/workflows/quality-gate.yml)):** Automatiza todos os checks estáticos, SAST, dead code e branch coverage em ambos os serviços.
+
+---
+
+## 3. Como Interpretar Cada Métrica e os Resultados de Hoje
+
+### 3.1 Cobertura de Ramificações (*Branch Coverage*) — `90.43%` (Python) e `88.50%` (TS)
+* **Como interpretar:** Diferente da cobertura simples de linhas, *branch coverage* mede se **os dois lados de cada `if`/`else`** (caminho feliz **e** caminho de erro) foram testados. Abaixo de `80%` indica pontos cegos em tratamentos de erro.
+* **O que os resultados de hoje significam:**
+  * Em TypeScript, `src/domain/` (`lifecycle.ts`, `rbac.ts`, `result.ts`) e `src/orchestration/` atingiram **100% de branches** — nenhuma regra de negócio ou decisão de rollback ficou sem teste.
+  * Em Python, os módulos centrais (`domain/*`, `feature_store_soa.py`, `inference_ort.py`, `trainer.py`, `features.py`, `drift_prep.py`, `validation.py`) atingiram **100%**, puxando o projeto todo para **`90.43%`** (acima da meta de `80%`). Os poucos trechos descobertos (`cli.py` em `49%`) correspondem apenas ao bloco `__main__` e à subida interativa do `uvicorn`.
+
+### 3.2 Complexidade Ciclomática (`C901`) & SAST (`bandit`) — `0` falhas após correções
+* **Como interpretar:** Cada `if`/`for`/`and` soma `+1` na complexidade ciclomática (`CC`). Acima de `10`, a função fica difícil de testar por completo. O `bandit` procura padrões perigosos (CWEs).
+* **O que os resultados de hoje significam:**
+  * A regra `C901` revelou na prática que `compute_zone_psi_numba` tinha `CC=12` por repetir o loop de histograma para referência e janela atual; ao extrair `_fill_zone_hist`, eliminamos duplicação e reduzimos a complexidade para `<= 10`.
+  * O `bandit` identificou um risco médio real (`B608` — f-string em SQL do DuckDB em `cli.py`); ao substituir por consulta parametrizada (`params=[str(silver_path)]`), eliminamos o risco de SQL injection.
+
+### 3.3 Teste de Mutação (`mutmut`) — `8/9` mortos (`88.9%`)
+* **Como interpretar:** Cada alteração artificial de código é um *mutante*. Se os testes falham, o mutante foi **morto** (bom); se passam, ele **sobreviveu** (indica asserção fraca ou mutante equivalente). A meta para lógica crítica é `>= 70%`.
+* **O que os resultados de hoje significam:** `88.9%` confirma que as asserções de `test_contract_and_coverage.py` realmente validam o comportamento de `validation.py` — não são testes superficiais.
+
+### 3.4 Verificação Formal (`@ts-model-checker/core`) — `PASSED`
+* **Como interpretar:** `PASSED` significa que a busca em largura (BFS) visitou **todos os estados alcançáveis** da especificação sem encontrar nenhuma violação das invariantes (`no_privilege_escalation`, `finops_non_negative`), e `validateExecutionTrace()` confirmou que a sequência de logs simulada respeita a máquina de estados formal.
+
+### 3.5 Núcleo em Memória (`0.160 ms p99`) vs. Carga HTTP Concorrente (`147.10 ms p99` em `438.7 req/s`)
+* **Como interpretar:**
+  * `bench_engine.py` mede apenas o cálculo numérico em memória (`13.895 req/s`, `p99 = 0.160 ms`).
+  * `load_http_bench.ts` joga `20` requisições HTTP simultâneas em cima de **1 único processo Python `uvicorn`**.
+* **O que os resultados de hoje significam:**
+  * A vazão observada (`438.7 req/s`) já supera o pico de 5× da população XYZ (`385,8 req/s`), **porém** a latência de cauda sobe de `0.160 ms` para `147.10 ms` quando `20` chamadas concorrentes enfileiram em um único worker síncrono.
+  * **Conclusão de engenharia:** o resultado comprova na prática por que, ao subir para nuvem ([HOW-SCALE-TO-CLOUD.md](./HOW-SCALE-TO-CLOUD.md)), rodamos **múltiplas réplicas do `ml-engine`** atrás do Load Balancer: o gargalo não é o modelo ONNX, e sim a fila de conexões em um processo único local.
