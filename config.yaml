@@ -1,0 +1,55 @@
+project:
+  name: aiplatform-xyz
+  vertical: "Serviços Financeiros, Fintech, Crédito & Pagamentos"
+  mode: local_first_poc
+  seed: 42
+
+hardware:
+  max_ram_gb: 5.5
+  num_threads: 12
+  l3_cache_mb: 12
+
+simulation:
+  region_name: "Grande São Paulo (RMSP)"
+  num_zones: 12
+  days: 365
+  total_events: 600000
+  entities:
+    customers_pf: 50000
+    merchants_pj: 10000
+    pos_terminals: 15000
+  delayed_ground_truth_days:
+    payments_fraud_chargeback_min: 7
+    payments_fraud_chargeback_max: 14
+    credit_risk_default_min: 30
+    credit_risk_default_max: 90
+
+tenants:
+  - id: payments_fraud
+    description: "Squad de Fraude em Pagamentos & Autorização (ISO 8583 / Pix)"
+    sla_p99_ms: 50.0
+  - id: credit_risk
+    description: "Squad de Crédito PF/PJ & Limites"
+    sla_p99_ms: 50.0
+  - id: internal_ops_agent
+    description: "Assistente Interno de Backoffice, Conciliação & Compliance"
+    sla_p99_ms: 250.0
+
+latency_budget_ms:
+  control_plane_ts: 8.0
+  local_ipc: 3.0
+  ml_worker_python: 10.0
+  total_p99_target: 50.0
+
+drift:
+  psi_warn: 0.10
+  psi_critical: 0.25
+  ks_alpha: 0.01
+  min_samples_per_zone: 200
+
+storage:
+  bronze_dir: ".data/bronze"
+  silver_dir: ".data/silver"
+  gold_dir: ".data/gold"
+  registry_dir: ".data/registry"
+  parquet_compression: "zstd"

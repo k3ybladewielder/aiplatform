@@ -1,3 +1,12 @@
+# Internal docs
+.*/
+.*/.*/
+.*/*/.*
+*/.*
+*/*/.*
+!.github/
+!.github/**
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -221,3 +230,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Node / TypeScript Control Plane
+node_modules/
+services/control-plane/models/
+coverage/

@@ -1,0 +1,45 @@
+# Blueprint declarativo para escala Cloud/Staging (nao usado na POC Local-First)
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set}"]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: aiplatform
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: aiplatform
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.17.0
+    depends_on: [postgres]
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql://aiplatform:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/aiplatform
+    ports: ["127.0.0.1:5000:5000"]
+    command: ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000"]
+
+  prometheus:
+    image: prom/prometheus:v2.55.0
+    ports: ["127.0.0.1:9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set}
+    ports: ["127.0.0.1:3001:3000"]
+
+  ml-engine:
+    build: ./services/ml-engine
+    depends_on: [redis, mlflow]
+    expose: ["8000"]
+
+  control-plane:
+    build: ./services/control-plane
+    depends_on: [ml-engine, redis, postgres]
+    environment:
+      HOST: "0.0.0.0"
+      ML_WORKER_URL: "http://ml-engine:8000"
+      AGENT_AUTH_TOKENS_JSON: ${AGENT_AUTH_TOKENS_JSON:?AGENT_AUTH_TOKENS_JSON must be set}
+    ports: ["127.0.0.1:3000:3000"]
