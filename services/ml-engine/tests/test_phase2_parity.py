@@ -16,34 +16,41 @@ from aiplatform_ml.transformations.features import compute_offline_features_exac
 @given(
     events=st.lists(
         st.tuples(
+            st.sampled_from(["credit_risk", "payments_fraud", "tenant_c"]),
+            st.integers(min_value=0, max_value=1),
             st.integers(min_value=1_735_689_600_000, max_value=1_736_900_000_000),
             st.floats(min_value=5.0, max_value=2000.0, allow_nan=False, allow_infinity=False),
         ),
         min_size=1,
-        max_size=25,
+        max_size=30,
     )
 )
 @settings(max_examples=30, deadline=None)
-def test_theorem2_online_offline_parity(events: list[tuple[int, float]]) -> None:
-    """Prove online SoA store and offline Polars store agree within 1e-4 (float32)."""
-    # Ensure strictly increasing timestamps for unambiguous point-in-time ordering
-    unique_sorted = sorted({ts: amt for ts, amt in events}.items(), key=lambda x: x[0])
-    n = len(unique_sorted)
+def test_theorem2_online_offline_parity(events: list[tuple[str, int, int, float]]) -> None:
+    """Prove online SoA store and offline Polars store agree per (tenant_id, entity_id)."""
+    # Deduplicate timestamps per (tenant_id, entity_id) for unambiguous point-in-time ordering
+    dedup = {(ten, eid, ts): amt for ten, eid, ts, amt in events}
+    sorted_rows = sorted(
+        ((ten, eid, ts, amt) for (ten, eid, ts), amt in dedup.items()),
+        key=lambda x: (x[0], x[1], x[2]),
+    )
+    n = len(sorted_rows)
 
     df = pl.DataFrame(
         {
             "event_id": pl.Series(list(range(n)), dtype=pl.UInt64()),
-            "entity_id": pl.Series([0] * n, dtype=pl.UInt32()),
-            "timestamp_ms": pl.Series([ts for ts, _ in unique_sorted], dtype=pl.Int64()),
-            "amount_brl": pl.Series([amt for _, amt in unique_sorted], dtype=pl.Float32()),
+            "tenant_id": pl.Series([ten for ten, _, _, _ in sorted_rows], dtype=pl.Utf8()),
+            "entity_id": pl.Series([eid for _, eid, _, _ in sorted_rows], dtype=pl.UInt32()),
+            "timestamp_ms": pl.Series([ts for _, _, ts, _ in sorted_rows], dtype=pl.Int64()),
+            "amount_brl": pl.Series([amt for _, _, _, amt in sorted_rows], dtype=pl.Float32()),
         }
     )
 
     offline = compute_offline_features_exact(df)
-    online = OnlineFeatureStoreSoA(max_entities=1)
+    online = OnlineFeatureStoreSoA(max_entities=2)
 
-    for i, (ts, amt) in enumerate(unique_sorted):
-        online_vec = online.get_features(0, ts).copy()
+    for i, (ten, eid, ts, amt) in enumerate(sorted_rows):
+        online_vec = online.get_features(eid, ts, tenant_id=ten).copy()
         offline_vec = np.array(
             [
                 offline["cust_tx_count_24h"][i],
@@ -53,7 +60,7 @@ def test_theorem2_online_offline_parity(events: list[tuple[int, float]]) -> None
             dtype=np.float32,
         )
         np.testing.assert_allclose(online_vec, offline_vec, rtol=1e-4, atol=1e-4)
-        online.ingest(0, ts, amt)
+        online.ingest(eid, ts, amt, tenant_id=ten)
 
 
 def test_skew_impact_experiment() -> None:

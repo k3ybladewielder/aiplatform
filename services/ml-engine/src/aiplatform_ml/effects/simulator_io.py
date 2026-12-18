@@ -10,7 +10,7 @@ import polars as pl
 
 from aiplatform_ml.domain.constants import RMSP_ZONES, TENANTS
 from aiplatform_ml.domain.result import Err, IOErrorInfo, Ok, Result
-from aiplatform_ml.effects.io import sink_parquet
+from aiplatform_ml.effects.io import _validate_path, sink_parquet
 
 MS_PER_HOUR = 3_600_000
 MS_PER_DAY = 86_400_000
@@ -32,8 +32,13 @@ class SimConfig:
 def generate_bronze_dataset(
     bronze_dir: Path,
     cfg: SimConfig = SimConfig(),
+    base_dir: Path | None = None,
 ) -> Result[dict[str, Path], IOErrorInfo]:
     """Generate vectorized XYZ dimensions and 365-day events into Parquet ZSTD."""
+    effective_base = base_dir if base_dir is not None else bronze_dir
+    dir_err = _validate_path(bronze_dir, effective_base)
+    if dir_err is not None:
+        return Err(dir_err)
     rng = np.random.default_rng(cfg.seed)
     n_zones = len(RMSP_ZONES)
 
@@ -140,7 +145,7 @@ def generate_bronze_dataset(
         ("events", events_df),
     ):
         out_path = bronze_dir / f"{name}.parquet"
-        res = sink_parquet(df.lazy(), out_path)
+        res = sink_parquet(df.lazy(), out_path, base_dir=effective_base)
         if isinstance(res, Err):
             return res
         outputs[name] = res.value

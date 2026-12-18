@@ -96,4 +96,42 @@ describe("Control Plane Security & Guardrails (Phase 5)", () => {
       }),
     );
   });
+
+  it("avoids ReDoS in PIX_EMAIL_REGEX, preserves punctuation-prefixed email redaction, and rejects post-NFKC overflow", () => {
+    // Punctuation-prefixed Pix emails remain redacted
+    expect(redactFinancialPii("Pix:-joao@xyz.com.br")).toBe("Pix:-[REDACTED_PIX_EMAIL]");
+    expect(redactFinancialPii("Pix: .joao@xyz.com.br")).toBe("Pix: .[REDACTED_PIX_EMAIL]");
+    expect(redactFinancialPii("Pix: +joao@xyz.com.br")).toBe("Pix: +[REDACTED_PIX_EMAIL]");
+
+    // Rejects NFKC-expanded > 4096 char prompts (U+33C2 expands 4x to "a.m.")
+    const nfkcBomb = "\u33C2".repeat(4096);
+    const rej = inspectAndSanitizePrompt(nfkcBomb);
+    expect(rej.ok).toBe(false);
+    if (!rej.ok) {
+      expect(rej.error.code).toBe("INVALID_PROMPT_INPUT");
+    }
+
+    // Linear-time redaction on long dot-separated alphanumeric input lacking '@'
+    const t0 = performance.now();
+    const out = redactFinancialPii("a.".repeat(25000));
+    const elapsedMs = performance.now() - t0;
+    expect(out.length).toBe(50000);
+    expect(elapsedMs).toBeLessThan(100);
+
+    // FinOps exhausted budget fails before prompt sanitization runs
+    const zeroGw = new ModelGateway({
+      internal_ops_agent: 0,
+      payments_fraud: 0,
+      credit_risk: 0,
+    });
+    const budgetRes = zeroGw.complete({
+      tenantId: "internal_ops_agent",
+      prompt: nfkcBomb,
+      maxTokens: 128,
+    });
+    expect(budgetRes.ok).toBe(false);
+    if (!budgetRes.ok) {
+      expect(budgetRes.error.code).toBe("FINOPS_BUDGET_EXCEEDED");
+    }
+  });
 });
