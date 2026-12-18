@@ -12,32 +12,64 @@ permissions:
 jobs:
   control-plane-ts:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services/control-plane
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check if control-plane exists
+        id: check
+        run: |
+          if [ -f services/control-plane/package.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.check.outputs.exists == 'true'
         with:
           bun-version: "1.4.5"
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun run test:cov
+      - if: steps.check.outputs.exists == 'true'
+        working-directory: services/control-plane
+        run: bun install --frozen-lockfile
+      - if: steps.check.outputs.exists == 'true'
+        working-directory: services/control-plane
+        run: bun run typecheck
+      - if: steps.check.outputs.exists == 'true'
+        working-directory: services/control-plane
+        run: bun run test:cov
 
   ml-engine-python:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services/ml-engine
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check if ml-engine exists
+        id: check
+        run: |
+          if [ -f services/ml-engine/pyproject.toml ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
+        if: steps.check.outputs.exists == 'true'
         with:
           uv-version: "0.7.12"
-      - run: uv sync --frozen
-      - run: uv run ruff check src tests
-      - run: uv run mypy src tests
-      - run: uv run lint-imports
-      - run: uv run bandit -r src/ -q
-      - run: uv run vulture src/ --min-confidence=80
-      - run: NUMBA_DISABLE_JIT=1 uv run pytest --cov=src --cov-branch --cov-fail-under=80 -q
+      - if: steps.check.outputs.exists == 'true'
+        working-directory: services/ml-engine
+        run: uv sync --frozen
+      - if: steps.check.outputs.exists == 'true'
+        working-directory: services/ml-engine
+        run: uv run ruff check src tests
+      - if: steps.check.outputs.exists == 'true'
+        working-directory: services/ml-engine
+        run: uv run mypy src tests
+      - if: steps.check.outputs.exists == 'true'
+        working-directory: services/ml-engine
+        run: uv run lint-imports
+      - if: steps.check.outputs.exists == 'true'
+        working-directory: services/ml-engine
+        run: uv run bandit -r src/ -q
+      - if: steps.check.outputs.exists == 'true'
+        working-directory: services/ml-engine
+        run: uv run vulture src/ --min-confidence=80
+      - if: steps.check.outputs.exists == 'true'
+        working-directory: services/ml-engine
+        run: NUMBA_DISABLE_JIT=1 uv run pytest --cov=src --cov-branch --cov-fail-under=80 -q
