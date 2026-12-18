@@ -18,8 +18,10 @@ from aiplatform_ml.domain.result import Err, Ok
 from aiplatform_ml.domain.schemas import BRONZE_EVENTS_SCHEMA
 from aiplatform_ml.domain.types import FeatureSpec
 from aiplatform_ml.effects.api import PredictionRequest, create_app
-from aiplatform_ml.effects.bootstrap import ensure_serving_workers
+from aiplatform_ml.effects.bootstrap import _verify_existing_artifact, ensure_serving_workers
 from aiplatform_ml.effects.io import query_duckdb, scan_parquet, sink_parquet
+from aiplatform_ml.effects.simulator_io import SimConfig, generate_bronze_dataset
+from aiplatform_ml.effects.trainer import train_and_export_onnx
 from aiplatform_ml.engine.feature_store_soa import OnlineFeatureStoreSoA
 from aiplatform_ml.transformations.drift_prep import compute_zone_proxies
 from aiplatform_ml.transformations.features import compute_offline_features_exact
@@ -105,6 +107,7 @@ def test_empty_inputs_and_api_bootstrap(tmp_path: Path) -> None:
     empty_df = pl.DataFrame(
         {
             "event_id": pl.Series([], dtype=pl.UInt64()),
+            "tenant_id": pl.Series([], dtype=pl.Utf8()),
             "entity_id": pl.Series([], dtype=pl.UInt32()),
             "timestamp_ms": pl.Series([], dtype=pl.Int64()),
             "amount_brl": pl.Series([], dtype=pl.Float32()),
@@ -200,3 +203,101 @@ def test_cli_generate_and_soa_ring_eviction(tmp_path: Path) -> None:
     assert _cmd_generate(tmp_path, total_events=0) == 1
     assert _cmd_generate(tmp_path, total_events=300) == 0
     assert (tmp_path / "silver" / "events.parquet").exists()
+
+
+def test_security_audit_remediations(tmp_path: Path) -> None:
+    """Verify tenant isolation, SoA bounds, symlink/traversal blocks, and TOCTOU fixes."""
+    # 1. OnlineFeatureStoreSoA bounds & tenant isolation
+    store = OnlineFeatureStoreSoA(max_entities=4, max_events_per_entity=4)
+    with pytest.raises(ValueError, match="out of bounds"):
+        store.ingest(-1, 1000, 10.0, tenant_id="payments_fraud")
+    with pytest.raises(ValueError, match="out of bounds"):
+        store.get_features(4, 2000, tenant_id="payments_fraud")
+    with pytest.raises(TypeError, match="integer"):
+        store.get_features(True, 2000, tenant_id="payments_fraud")
+
+    store.ingest(1, 1000, 500.0, tenant_id="payments_fraud")
+    f_fraud = store.get_features(1, 2000, tenant_id="payments_fraud")
+    f_credit = store.get_features(1, 2000, tenant_id="credit_risk")
+    assert float(f_fraud[0]) == 1.0 and float(f_fraud[1]) == 500.0
+    assert float(f_credit[0]) == 0.0 and float(f_credit[1]) == 0.0 and float(f_credit[2]) == -1.0
+
+    # 2. Offline features require tenant_id and isolate tenants
+    no_tenant_df = pl.DataFrame(
+        {
+            "event_id": pl.Series([1], dtype=pl.UInt64()),
+            "entity_id": pl.Series([1], dtype=pl.UInt32()),
+            "timestamp_ms": pl.Series([1000], dtype=pl.Int64()),
+            "amount_brl": pl.Series([50.0], dtype=pl.Float32()),
+        }
+    )
+    with pytest.raises(ValueError, match="tenant_id"):
+        compute_offline_features_exact(no_tenant_df)
+
+    multi_df = pl.DataFrame(
+        {
+            "event_id": pl.Series([1, 2], dtype=pl.UInt64()),
+            "tenant_id": pl.Series(["payments_fraud", "credit_risk"], dtype=pl.Utf8()),
+            "entity_id": pl.Series([1, 1], dtype=pl.UInt32()),
+            "timestamp_ms": pl.Series([1_735_689_600_000, 1_735_689_660_000], dtype=pl.Int64()),
+            "amount_brl": pl.Series([500.0, 20.0], dtype=pl.Float32()),
+        }
+    )
+    off = compute_offline_features_exact(multi_df)
+    credit_row = off.filter(pl.col("tenant_id") == "credit_risk")
+    assert float(credit_row["cust_tx_count_24h"][0]) == 0.0
+    assert float(credit_row["cust_amount_sum_24h"][0]) == 0.0
+
+    # 3. scan_parquet immune to post-scan symlink swap TOCTOU
+    confined = tmp_path / "confined"
+    outside = tmp_path / "outside"
+    confined.mkdir()
+    outside.mkdir()
+    inner_pq = confined / "safe.parquet"
+    ext_pq = outside / "secret.parquet"
+    pl.DataFrame({"x": [1]}).write_parquet(inner_pq)
+    pl.DataFrame({"x": [999]}).write_parquet(ext_pq)
+    lf_res = scan_parquet(inner_pq, base_dir=confined)
+    assert isinstance(lf_res, Ok)
+    inner_pq.unlink()
+    inner_pq.symlink_to(ext_pq)
+    assert lf_res.value.collect()["x"].to_list() == [1]
+
+    # 4. Ancestor symlink blocked before generate_bronze_dataset writes files
+    data_root = tmp_path / "data_root"
+    data_root.mkdir()
+    escape_dir = tmp_path / "bronze_escape"
+    escape_dir.mkdir()
+    (data_root / "bronze").symlink_to(escape_dir)
+    gen_err = generate_bronze_dataset(
+        data_root / "bronze", SimConfig(total_events=20), base_dir=data_root
+    )
+    assert isinstance(gen_err, Err)
+    assert list(escape_dir.iterdir()) == []
+
+    # 5. Registry symlink/traversal blocked before train_and_export_onnx or bootstrap fallback
+    reg = tmp_path / "registry"
+    reg_escape = tmp_path / "reg_escape"
+    reg.mkdir()
+    reg_escape.mkdir()
+    (reg / "payments_fraud").symlink_to(reg_escape)
+    with pytest.raises(ValueError, match="Symlink"):
+        ensure_serving_workers(reg, n_features=3)
+    assert list(reg_escape.iterdir()) == []
+
+    rng = np.random.default_rng(1)
+    x_dummy = rng.normal(size=(20, 3)).astype(np.float32)
+    y_dummy = np.array([0, 1] * 10, dtype=np.int32)
+    with pytest.raises(ValueError, match="Invalid"):
+        train_and_export_onnx("../escape", "m1", "1.0.0", x_dummy, y_dummy, x_dummy, y_dummy, reg)
+
+    # Verified bytes load cleanly without second disk open
+    clean_reg = tmp_path / "clean_reg"
+    workers = ensure_serving_workers(clean_reg, n_features=3)
+    assert _verify_existing_artifact(
+        clean_reg / "payments_fraud" / "1.0.0" / "model.onnx",
+        clean_reg / "payments_fraud" / "1.0.0" / "model_card.json",
+        clean_reg,
+        expected_tenant_id="payments_fraud",
+    ) is not None
+    assert set(workers.keys()) == {"payments_fraud", "credit_risk"}

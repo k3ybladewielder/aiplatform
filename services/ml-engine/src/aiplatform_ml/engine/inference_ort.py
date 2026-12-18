@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 class OnnxWorker:
     """CPU-tuned ONNX Runtime inference session with thread-safe pre-allocated buffer."""
 
-    def __init__(self, onnx_path: Path, n_features: int, intra_threads: int = 2) -> None:
+    def __init__(self, onnx_path: Path | bytes, n_features: int, intra_threads: int = 2) -> None:
         if n_features <= 0:
             raise ValueError("n_features must be positive")
         opts = ort.SessionOptions()
@@ -21,8 +21,9 @@ class OnnxWorker:
         opts.inter_op_num_threads = 1
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 
+        model_source: bytes | str = onnx_path if isinstance(onnx_path, bytes) else str(onnx_path)
         self._session = ort.InferenceSession(
-            str(onnx_path),
+            model_source,
             sess_options=opts,
             providers=["CPUExecutionProvider"],
         )
