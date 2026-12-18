@@ -1,0 +1,108 @@
+[project]
+name = "aiplatform-ml"
+version = "0.1.0"
+description = "XYZ Fintech AI/ML Platform — DOP pipelines, Feature Store, ONNX Serving, and DOD Drift Kernels"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "polars>=1.10.0",
+    "duckdb>=1.1.0",
+    "pyarrow>=17.0.0",
+    "numpy>=1.26.0",
+    "numba>=0.60.0",
+    "scipy>=1.13.0",
+    "scikit-learn>=1.5.0",
+    "onnxruntime>=1.19.0,<1.23.0",
+    "skl2onnx>=1.17.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "pydantic>=2.9.0",
+    "pyyaml>=6.0.0",
+    "mlflow>=2.17.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
+    "hypothesis>=6.100.0",
+    "mypy>=1.11.0",
+    "ruff>=0.6.0",
+    "import-linter>=2.0",
+    "bandit>=1.7.9",
+    "vulture>=2.11",
+    "mutmut>=2.5.0,<3.0.0",
+    "types-pyyaml>=6.0.0",
+]
+
+[project.scripts]
+aiplatform-ml = "aiplatform_ml.cli:main"
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "N", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.coverage.run]
+branch = true
+source = ["src"]
+omit = ["*/tests/*", "*/__pycache__/*"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+
+[tool.bandit]
+exclude_dirs = ["tests"]
+skips = ["B101"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "skl2onnx.*", "onnxruntime.*", "numba.*", "scipy.*"]
+ignore_missing_imports = true
+
+[tool.importlinter]
+root_package = "aiplatform_ml"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "DOP Purity: domain and transformations must not import effects"
+type = "forbidden"
+source_modules = [
+    "aiplatform_ml.domain",
+    "aiplatform_ml.transformations",
+]
+forbidden_modules = [
+    "aiplatform_ml.effects",
+    "pandas",
+]
+
+[[tool.importlinter.contracts]]
+name = "Domain Purity: domain must not import transformations or engine"
+type = "forbidden"
+source_modules = ["aiplatform_ml.domain"]
+forbidden_modules = [
+    "aiplatform_ml.transformations",
+    "aiplatform_ml.engine",
+]
