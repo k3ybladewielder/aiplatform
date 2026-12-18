@@ -26,7 +26,7 @@ def _cmd_generate(data_root: Path, total_events: int) -> int:
     silver_path = data_root / "silver" / "events.parquet"
 
     cfg = SimConfig(total_events=total_events)
-    gen_res = generate_bronze_dataset(bronze_dir, cfg)
+    gen_res = generate_bronze_dataset(bronze_dir, cfg, base_dir=data_root)
     if isinstance(gen_res, Err):
         print(f"[ERROR] Bronze generation failed: {gen_res.error}")
         return 1
