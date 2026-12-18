@@ -1,91 +1,94 @@
-# Resultados, Significado e Guia de Replicação — `aiplatform`
+> **Language / Idioma / 语言:** **English** | [Português (PT-BR)](RESULTS.pt-BR.md) | [简体中文 (ZH-CN)](RESULTS.zh-CN.md)
 
-> Este documento detalha **todos os números observados** nos testes e benchmarks da POC Local-First, incluindo a **simulação para a volumetria real da população XYZ (200 milhões de transações/mês)** descrita em [BRAINSTORMING.md](../.docs/BRAINSTORMING.md), explica **o que cada métrica significa na prática**, **como a medição foi feita** e **os comandos exatos para replicar tudo do zero**.
+# Results, Interpretation, and Replication Guide — `aiplatform`
+
+> This document details **all observed numbers** from the Local-First POC tests and benchmarks — including the **simulation for the real-world XYZ population scale (200 million transactions/month)** described in [BRAINSTORMING.md](../.docs/BRAINSTORMING.md) — explains **what each metric means in practice**, **how measurements were taken**, and **the exact commands to replicate everything from scratch**.
 
 ---
 
-## 1. Ambiente de Execução (Hardware de Referência)
+## 1. Execution Environment (Reference Hardware)
 
-Conforme documentado em [MACHINE.md](../.docs/MACHINE.md):
-* **Processador:** Intel Core i5-1235U (12 threads lógicas; cache L2 `6.5 MiB`, L3 `12 MiB`) — sem GPU dedicada.
-* **Memória RAM:** `15 GiB` físicos (`~5–7 GiB` disponíveis em uso típico).
+As documented in [MACHINE.md](../.docs/MACHINE.md):
+* **Processor:** Intel Core i5-1235U (12 logical threads; `6.5 MiB` L2 cache, `12 MiB` L3 cache) — no dedicated GPU.
+* **RAM:** `15 GiB` physical (`~5–7 GiB` available in typical usage).
 * **Runtimes:** Python `3.10.12` (`uv`) · Bun `1.4.5` / Node `v22.23.2`.
 
 ---
 
-## 2. Benchmarks de Performance, Memória & Escala da População (`tests/bench_engine.py`)
+## 2. Performance, Memory & Population Scale Benchmarks (`tests/bench_engine.py`)
 
-### 2.1 Resultados Observados (POC Local + Simulação População 200M/mês)
+### 2.1 Observed Results (Local POC + 200M/month Population Simulation)
 
-Os valores abaixo foram medidos diretamente na execução de `tests/bench_engine.py` sobre lotes explícitos de **5.000 transações síncronas** (`OnlineFeatureStoreSoA + OnnxWorker`) e **1.000.000 de transações** para o monitor de *drift* regional (`12` zonas da Grande São Paulo), além do cálculo frente à volumetria de **200.000.000 transações/mês** da empresa XYZ:
+The figures below were measured directly by running `tests/bench_engine.py` over explicit batches of **5,000 synchronous transactions** (`OnlineFeatureStoreSoA + OnnxWorker`) and **1,000,000 transactions** for the regional drift monitor (`12` Greater São Paulo zones), alongside capacity projections against XYZ's **200,000,000 transactions/month** volume:
 
-| Benchmark | Transações Testadas | Métrica | Valor Observado | Meta / Referência | Status |
+| Benchmark | Transactions Tested | Metric | Observed Value | Target / Reference | Status |
 | :--- | ---: | :--- | ---: | ---: | :---: |
-| **Feature Lookup SoA + ONNX (CPU)** | `5.000` | Latência `p50` (mediana) | **`0.060 ms`** | — | — |
-| **Feature Lookup SoA + ONNX (CPU)** | `5.000` | Latência `p95` | **`0.115 ms`** | — | — |
-| **Feature Lookup SoA + ONNX (CPU)** | `5.000` | Latência `p99` (cauda) | **`0.160 ms`** | `≤ 10.0 ms` (worker) / `< 50.0 ms` (total) | Passou |
-| **Feature Lookup SoA + ONNX (CPU)** | `5.000` | Vazão (*throughput*) de 1 worker | **`13.895 req/s`** | `385,8 req/s` (pico 5× de 200M/mês) | Passou (`36,0×` folga) |
-| **Monitor de Drift Numba (12 threads)** | `1.000.000` | Tempo total (`12` zonas RMSP) | **`28.297 ms`** | — | — |
-| **Monitor de Drift Numba (12 threads)** | `1.000.000` | Vazão (*throughput*) agregada | **`35.338.922 ev/s`** | **`5,66 s`** para processar 200M eventos | Passou |
-| **Consumo de Memória do Processo** | Processo completo | Pico de RAM (`Peak RSS`) | **`335.3 MiB`** | `≤ 5.5 GiB` (teto local) | Passou |
+| **Feature Lookup SoA + ONNX (CPU)** | `5,000` | `p50` latency (median) | **`0.060 ms`** | — | — |
+| **Feature Lookup SoA + ONNX (CPU)** | `5,000` | `p95` latency | **`0.115 ms`** | — | — |
+| **Feature Lookup SoA + ONNX (CPU)** | `5,000` | `p99` latency (tail) | **`0.160 ms`** | `<= 10.0 ms` (worker) / `< 50.0 ms` (total) | Passed |
+| **Feature Lookup SoA + ONNX (CPU)** | `5,000` | Single-worker throughput | **`13,895 req/s`** | `385.8 req/s` (5× peak of 200M/month) | Passed (`36.0×` headroom) |
+| **Numba Drift Monitor (12 threads)** | `1,000,000` | Total time (`12` RMSP zones) | **`28.297 ms`** | — | — |
+| **Numba Drift Monitor (12 threads)** | `1,000,000` | Aggregate throughput | **`35,338,922 ev/s`** | **`5.66 s`** to process 200M events | Passed |
+| **Process Memory Consumption** | Full process | Peak RAM (`Peak RSS`) | **`335.3 MiB`** | `<= 5.5 GiB` (local ceiling) | Passed |
 
-### 2.2 Simulação para a Volumetria Real da População XYZ (`200M transações/mês`)
-De acordo com [BRAINSTORMING.md](../.docs/BRAINSTORMING.md), a operação nacional da XYZ processa **200.000.000 transações/mês**:
-* **Taxa média contínua (30 dias):** `200.000.000 / 2.592.000 s = 77,2 transações/segundo`.
-* **Taxa de pico estimado (5× a média — ex.: horário de almoço / Black Friday):** **`385,8 transações/segundo`**.
-* **Capacidade medida do motor Python (`13.895 req/s` em 1 worker local):** suporta **`36,0×`** o pico de 5× da população inteira em termos de CPU pura do modelo (em produção na nuvem, múltiplas réplicas são usadas por **redundância, rede e isolamento multi-zona**, não por limitação do motor SoA/ONNX).
-* **Capacidade do monitor de *drift* (`35.338.922 eventos/s`):** calcular o PSI das **200 milhões de transações mensais inteiras** levaria apenas **`5,66 segundos`** de processamento numérico em CPU de 12 threads.
+### 2.2 Simulation for Real-World XYZ Population Volume (`200M transactions/month`)
+According to [BRAINSTORMING.md](../.docs/BRAINSTORMING.md), XYZ's national operation processes **200,000,000 transactions/month**:
+* **Sustained average rate (30 days):** `200,000,000 / 2,592,000 s = 77.2 transactions/second`.
+* **Estimated peak rate (5× average — e.g., lunch rush / Black Friday):** **`385.8 transactions/second`**.
+* **Measured Python engine capacity (`13,895 req/s` on 1 local worker):** handles **`36.0×`** the 5× peak of the entire population in pure model CPU compute (in cloud production, multiple replicas are deployed for **redundancy, network concurrency, and multi-zone isolation**, not due to a SoA/ONNX engine bottleneck).
+* **Drift monitor capacity (`35,338,922 events/s`):** computing PSI across all **200 million monthly transactions** takes just **`5.66 seconds`** of numerical processing on a 12-thread CPU.
 
-### 2.3 O que Esses Números Significam na Prática?
-* **O que é `p50`, `p95` e `p99`?**
-  * `p50 = 0.060 ms`: metade das `5.000` predições levou no máximo **60 microssegundos**.
-  * `p99 = 0.160 ms`: **99% das `5.000` predições** terminaram em **160 microssegundos**.
-  * **Por que isso importa:** O orçamento do worker Python é `≤ 10 ms` dentro do SLA total de `50 ms`. Sobrar mais de `98%` desse tempo garante margem ampla para rede, serialização HTTP e o Control Plane TypeScript.
-* **Por que `Peak RSS = 335.3 MiB` é seguro?**
-  * Mesmo executando o benchmark completo (`Polars`, `NumPy`, `Numba`, `scikit-learn`, `skl2onnx` e `ONNX Runtime`) com `1.000.000` de registros em memória para o monitor de *drift*, o pico de memória ficou em **~335 MiB** (~6% da margem livre de `~5–7 GiB` do notebook).
+### 2.3 What Do These Numbers Mean in Practice?
+* **What are `p50`, `p95`, and `p99`?**
+  * `p50 = 0.060 ms`: half of the `5,000` predictions took at most **60 microseconds**.
+  * `p99 = 0.160 ms`: **99% of the `5,000` predictions** completed within **160 microseconds**.
+  * **Why it matters:** The Python worker budget is `<= 10 ms` inside the `50 ms` total SLA. Leaving over `98%` of that budget unused provides wide headroom for networking, HTTP serialization, and the TypeScript Control Plane.
+* **Why is `Peak RSS = 335.3 MiB` safe?**
+  * Even while running the full benchmark (`Polars`, `NumPy`, `Numba`, `scikit-learn`, `skl2onnx`, and `ONNX Runtime`) with `1,000,000` records in memory for the drift monitor, peak memory stayed around **~335 MiB** (~6% of the laptop's `~5–7 GiB` free headroom).
 
-### 2.4 Como Foi Medido (`bench_engine.py`)
-1. Treina um `HistGradientBoostingClassifier` em `3.000` amostras sintéticas e exporta para `model.onnx` via `skl2onnx` (`zipmap=False`, `ir_version=10`).
-2. Popula `OnlineFeatureStoreSoA` com `1.000` entidades e executa `100` requisições de aquecimento (*warmup*) para estabilizar cache e JIT.
-3. Cronometra **`5.000` execuções sequenciais** de `store.get_features(...)` + `worker.predict_one(...)` com `time.perf_counter()`, calculando `p50`, `p95`, `p99` e vazão (`req/s`).
-4. Aquece o JIT do Numba e mede `compute_zone_psi_numba` sobre **`1.000.000` de registros** distribuídos em `12` zonas, calculando `eventos/s` e a projeção para `200.000.000`.
-5. Lê o pico de memória residente do processo via `resource.getrusage(resource.RUSAGE_SELF).ru_maxrss`.
+### 2.4 How It Was Measured (`bench_engine.py`)
+1. Trains a `HistGradientBoostingClassifier` on `3,000` synthetic samples and exports to `model.onnx` via `skl2onnx` (`zipmap=False`, `ir_version=10`).
+2. Populates `OnlineFeatureStoreSoA` with `1,000` entities and runs `100` warmup requests to stabilize caches and JIT.
+3. Times **`5,000` sequential executions** of `store.get_features(...)` + `worker.predict_one(...)` using `time.perf_counter()`, computing `p50`, `p95`, `p99`, and throughput (`req/s`).
+4. Warms up Numba JIT and benchmarks `compute_zone_psi_numba` over **`1,000,000` records** distributed across `12` zones, computing `events/s` and the projection for `200,000,000`.
+5. Reads process peak resident memory via `resource.getrusage(resource.RUSAGE_SELF).ru_maxrss`.
 
-> *Nota de transparência:* Esse benchmark mede o núcleo Python em memória (`SoA + ONNX Runtime`). Na chamada ponta a ponta real via HTTP (`Control Plane TS → FastAPI Python`), observamos na execução do `bun run demo` latência de **`8.55 ms`** para uma transação unitária em cold/local HTTP — ainda bem abaixo dos `50 ms p99`.
+> *Transparency note:* This benchmark measures the in-memory Python core (`SoA + ONNX Runtime`). In a real end-to-end HTTP call (`Control Plane TS → FastAPI Python`), running `bun run demo` measured **`8.55 ms`** for a single cold/local HTTP transaction — still well below the `50 ms p99` budget.
 
 ---
 
-## 3. Dataset Sintético Anualizado (`.data/silver/events.parquet`)
+## 3. Annualized Synthetic Dataset (`.data/silver/events.parquet`)
 
-Foram gerados **600.000 eventos** diluídos ao longo de **365 dias** na **Grande São Paulo (12 zonas)** com compressão Parquet `zstd`, validados via **DuckDB** (`cli.py generate`):
+**600,000 events** spread across **365 days** in **Greater São Paulo (12 zones)** were generated with `zstd` Parquet compression and validated via **DuckDB** (`cli.py generate`):
 
-| Tenant | Eventos Gerados | Ticket Médio (`amount_brl`) | Taxa Positiva (`label == 1`) | Regra de Rótulo Tardio (*Delayed Ground Truth*) |
+| Tenant | Generated Events | Average Ticket (`amount_brl`) | Positive Rate (`label == 1`) | Delayed Ground Truth Rule |
 | :--- | ---: | ---: | ---: | :--- |
-| **`payments_fraud`** | `390.594` | `R$ 105,00` | `2,83%` | *Chargeback* / MED confirmado em `7–14` dias |
-| **`credit_risk`** | `149.391` | `R$ 105,30` | `4,68%` | Inadimplência (*default*) maturada em `30–90` dias |
-| **`internal_ops_agent`** | `60.015` | `R$ 105,12` | `0,98%` | Eventos de conciliação interna (`0` dias) |
+| **`payments_fraud`** | `390,594` | `R$ 105.00` | `2.83%` | Chargeback / MED confirmed in `7–14` days |
+| **`credit_risk`** | `149,391` | `R$ 105.30` | `4.68%` | Default matured in `30–90` days |
+| **`internal_ops_agent`** | `60,015` | `R$ 105.12` | `0.98%` | Internal reconciliation events (`0` days) |
 
 ---
 
-## 4. Verificações Estáticas, Cobertura, Segurança (SAST), Mutação & Carga HTTP
+## 4. Static Checks, Coverage, Security (SAST), Mutation & HTTP Load
 
-| Camada | Ferramenta / Suíte | Escopo Verificado | Resultado Observado |
+| Layer | Tool / Suite | Verified Scope | Observed Result |
 | :--- | :--- | :--- | :--- |
-| **Python Qualidade & CC** | `ruff check src tests` | PEP8, imports e **Complexidade Ciclomática (`C901 <= 10`)** | **All checks passed** |
-| **Python Tipagem** | `mypy src tests` (`--strict`) | Contratos estritos em 29 arquivos Python | **Success: no issues found in 29 source files** |
-| **Python Arquitetura DOP** | `lint-imports` | Prova que `domain/` e `transformations/` não importam `effects/` nem `pandas` (41 arquivos, 81 dependências) | **Contracts: 2 kept, 0 broken** |
-| **Python SAST & Dead Code** | `bandit -r src/` · `vulture src/` | Vulnerabilidades OWASP/SQLi e código órfão | **0 issues Bandit · 0 dead code** |
-| **Python Cobertura & Testes** | `pytest --cov=src --cov-branch` | 10 testes (Silver, Paridade, Skew, ONNX, Drift, Regressão `prediction.schema.json`, CLI/SoA ring) | **10 passed · 90.43% branch coverage** (`100%` em `domain/*`, `feature_store_soa.py`, `inference_ort.py`, `trainer.py`) |
-| **Python Mutação** | `mutmut` | Mutantes injetados em `transformations/validation.py` | **8/9 mutantes mortos (88.9%)** |
-| **TypeScript Tipagem** | `tsc --noEmit` (`strict: true`) | *Branded Types* FSM, `AuthorizedToolCall` RBAC, `resolveJsonModule` | **0 erros** |
-| **TypeScript Cobertura & TOP** | `vitest run --coverage` (`v8`) | 11 testes em 4 arquivos (`fast-check`, `@ts-model-checker/core` BFS RBAC, E2E routing) | **4 arquivos, 11 tests passed · 97.81% stmts / 88.50% branch** (`100%` em `src/domain/` e `src/orchestration/`) |
-| **Carga HTTP Concorrente** | `bun run load` (`load_http_bench.ts`) | `400` requisições com concorrência `20` ponta a ponta (`Control Plane TS → 1 worker FastAPI`) | **`438.7 req/s`** (`> 385,8 req/s` pico 5×), `p50=33.42ms`, `p99=147.10ms` (em 1 único processo Python — justifica múltiplas réplicas em produção) |
+| **Python Quality & CC** | `ruff check src tests` | PEP8, imports, and **Cyclomatic Complexity (`C901 <= 10`)** | **All checks passed** |
+| **Python Typing** | `mypy src tests` (`--strict`) | Strict contracts across 29 Python files | **Success: no issues found in 29 source files** |
+| **Python DOP Architecture** | `lint-imports` | Proves `domain/` and `transformations/` never import `effects/` or `pandas` (`48` files, `100` dependencies) | **Contracts: 2 kept, 0 broken** |
+| **Python SAST & Dead Code** | `bandit -r src/` · `vulture src/` | OWASP/SQLi vulnerabilities and unused code | **0 Bandit issues · 0 dead code** |
+| **Python Coverage & Tests** | `pytest --cov=src --cov-branch` | 11 tests (Silver, Multi-Tenant Parity, Skew, ONNX, Drift, `prediction.schema.json` Regression, CLI/SoA, Security Remediations) | **11 passed · 84.43% branch coverage** (`100%` on `domain/*`, `inference_ort.py` >=80%) |
+| **Python Mutation** | `mutmut` | Mutants injected into `transformations/validation.py` | **8/9 mutants killed (88.9%)** |
+| **TypeScript Typing** | `tsc --noEmit` (`strict: true`) | FSM *Branded Types*, `AuthorizedToolCall` RBAC, `resolveJsonModule` | **0 errors** |
+| **TypeScript Coverage & TOP** | `vitest run --coverage` (`v8`) | 13 tests across 4 files (`fast-check`, `@ts-model-checker/core` BFS RBAC, E2E routing, anti-ReDoS/NFKC) | **4 files, 13 tests passed · 92.52% stmts / 82.85% branch** (`100%` on `src/domain/lifecycle.ts` and `src/orchestration/`) |
+| **Full Security Audit** | `/security-audit` (`run-3` → `run-4`) | 6-phase adversarial audit + post-PR #5 re-audit | **0 confirmed vulnerabilities remaining** |
+| **Concurrent HTTP Load** | `bun run load` (`load_http_bench.ts`) | `400` end-to-end requests at concurrency `20` (`Control Plane TS → 1 FastAPI worker`) | **`438.7 req/s`** (`> 385.8 req/s` 5× peak), `p50=33.42ms`, `p99=147.10ms` (single Python process — justifies multiple replicas in production) |
 
 ---
 
-## 5. Como Replicar Tudo Passo a Passo
+## 5. How to Replicate Everything Step by Step
 
-Para o guia completo passo a passo (incluindo Swagger UI, `curl` e demo ponta a ponta), consulte [HOW-TO-TEST.md](./HOW-TO-TEST.md). Resumo dos comandos:
+For the complete step-by-step guide (including Swagger UI, `curl`, and the end-to-end demo), see [HOW-TO-TEST.md](./HOW-TO-TEST.md). Command summary:
 
 ```bash
 # Terminal 1 (Python)
