@@ -40,12 +40,16 @@ export class ModelGateway {
       return err({ code: "INVALID_MAX_TOKENS", maxTokens: req.maxTokens });
     }
 
+    const current = this.getRemainingBudget(req.tenantId);
+    if (current < 10) {
+      return err({ code: "FINOPS_BUDGET_EXCEEDED", tenantId: req.tenantId });
+    }
+
     const sanitized = inspectAndSanitizePrompt(req.prompt);
     if (!sanitized.ok) {
       return err(sanitized.error);
     }
 
-    const current = this.getRemainingBudget(req.tenantId);
     const estimatedTokens = Math.min(
       req.maxTokens,
       Math.max(10, Math.ceil(sanitized.value.length / 4)),
