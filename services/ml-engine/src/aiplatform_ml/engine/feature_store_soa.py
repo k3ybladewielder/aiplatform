@@ -51,17 +51,21 @@ class OnlineFeatureStoreSoA:
             raise ValueError(f"entity_id {eid} out of bounds [0, {self._max_entities})")
         return eid
 
-    def _get_or_create_store(self, tenant_id: str) -> _TenantSoABuffers:
+    def _validate_tenant_id(self, tenant_id: str) -> str:
         if not isinstance(tenant_id, str) or not tenant_id.strip():
             raise ValueError("tenant_id must be a non-empty string")
-        store = self._stores.get(tenant_id)
+        return tenant_id
+
+    def _get_or_create_store(self, tenant_id: str) -> _TenantSoABuffers:
+        clean_tenant = self._validate_tenant_id(tenant_id)
+        store = self._stores.get(clean_tenant)
         if store is None:
             store = _TenantSoABuffers(
                 timestamps=np.zeros((self._max_entities, self._cap), dtype=np.int64),
                 amounts=np.zeros((self._max_entities, self._cap), dtype=np.float32),
                 counts=np.zeros(self._max_entities, dtype=np.int32),
             )
-            self._stores[tenant_id] = store
+            self._stores[clean_tenant] = store
         return store
 
     def ingest(
@@ -96,8 +100,9 @@ class OnlineFeatureStoreSoA:
     ) -> NDArray[np.float32]:
         """Compute point-in-time features in [t - W, t) partitioned by tenant_id."""
         eid = self._validate_entity_id(entity_id)
+        clean_tenant = self._validate_tenant_id(tenant_id)
         with self._lock:
-            store = self._stores.get(tenant_id)
+            store = self._stores.get(clean_tenant)
             n = int(store.counts[eid]) if store is not None else 0
             if store is None or n == 0:
                 self._out_buf[0] = np.float32(0.0)
