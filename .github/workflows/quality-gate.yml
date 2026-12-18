@@ -51,7 +51,8 @@ jobs:
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         if: steps.check.outputs.exists == 'true'
         with:
-          uv-version: "0.7.12"
+          version: "0.7.12"
+          python-version: "3.10"
       - if: steps.check.outputs.exists == 'true'
         working-directory: services/ml-engine
         run: uv sync --frozen
