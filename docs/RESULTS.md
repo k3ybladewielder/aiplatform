@@ -32,11 +32,19 @@ The figures below were measured directly by running `tests/bench_engine.py` over
 | **Process Memory Consumption** | Full process | Peak RAM (`Peak RSS`) | **`335.3 MiB`** | `<= 5.5 GiB` (local ceiling) | Passed |
 
 ### 2.2 Simulation for Real-World XYZ Population Volume (`200M transactions/month`)
-According to [BRAINSTORMING.md](../.docs/BRAINSTORMING.md), XYZ's national operation processes **200,000,000 transactions/month**:
-* **Sustained average rate (30 days):** `200,000,000 / 2,592,000 s = 77.2 transactions/second`.
-* **Estimated peak rate (5× average — e.g., lunch rush / Black Friday):** **`385.8 transactions/second`**.
-* **Measured Python engine capacity (`13,895 req/s` on 1 local worker):** handles **`36.0×`** the 5× peak of the entire population in pure model CPU compute (in cloud production, multiple replicas are deployed for **redundancy, network concurrency, and multi-zone isolation**, not due to a SoA/ONNX engine bottleneck).
-* **Drift monitor capacity (`35,338,922 events/s`):** computing PSI across all **200 million monthly transactions** takes just **`5.66 seconds`** of numerical processing on a 12-thread CPU.
+According to [BRAINSTORMING.md](../.docs/BRAINSTORMING.md), XYZ's national operation processes **200,000,000 transactions/month**. Before running the capacity projections, here is what each input value in the simulation represents:
+
+* **`200,000,000` transactions/month:** XYZ's total monthly transaction volume across card authorizations, Pix, boletos, credit underwriting, and settlements.
+* **`2,592,000 s` (seconds in a 30-day month):** derived from `30 days × 24 hours/day × 60 minutes/hour × 60 seconds/minute = 30 × 86,400 s = 2,592,000 s`.
+* **`5×` peak multiplier:** planning factor modeling burst traffic during high-concurrency windows (e.g., lunch rush, payday, Black Friday) relative to a flat 24/7 average.
+* **`13,895 req/s` (measured worker throughput):** single-worker CPU inference rate observed in `bench_engine.py` over `5,000` sequential `OnlineFeatureStoreSoA + OnnxWorker` calls.
+* **`35,338,922 events/s` (measured drift throughput):** parallel 12-thread Numba `compute_zone_psi_numba` rate observed in `bench_engine.py` when scanning `1,000,000` events in `28.297 ms` across the `12` RMSP zones.
+
+Step-by-step calculations from these values:
+* **Sustained average rate (30 days):** `200,000,000 / 2,592,000 s = 77.1605 ≈ 77.2 transactions/second`.
+* **Estimated peak rate (5× unrounded average):** `77.1605 × 5 = 385.802 ≈ 385.8 transactions/second`.
+* **Measured Python engine capacity (`13,895 req/s` on 1 local worker):** `13,895 / 385.802 = 36.02 ≈ 36.0×` the 5× peak of the entire population in pure model CPU compute (in cloud production, multiple replicas are deployed for **redundancy, network concurrency, and multi-zone isolation**, not due to a SoA/ONNX engine bottleneck).
+* **Drift monitor capacity (`35,338,922 events/s`):** `200,000,000 / 35,338,922 = 5.659 ≈ 5.66 seconds` of numerical processing on a 12-thread CPU to compute PSI across all **200 million monthly transactions**.
 
 ### 2.3 What Do These Numbers Mean in Practice?
 * **What are `p50`, `p95`, and `p99`?**

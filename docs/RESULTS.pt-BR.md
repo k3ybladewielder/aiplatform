@@ -32,11 +32,19 @@ Os valores abaixo foram medidos diretamente na execução de `tests/bench_engine
 | **Consumo de Memória do Processo** | Processo completo | Pico de RAM (`Peak RSS`) | **`335.3 MiB`** | `<= 5.5 GiB` (teto local) | Passou |
 
 ### 2.2 Simulação para a Volumetria Real da População XYZ (`200M transações/mês`)
-De acordo com [BRAINSTORMING.md](../.docs/BRAINSTORMING.md), a operação nacional da XYZ processa **200.000.000 transações/mês**:
-* **Taxa média contínua (30 dias):** `200.000.000 / 2.592.000 s = 77,2 transações/segundo`.
-* **Taxa de pico estimado (5× a média — ex.: horário de almoço / Black Friday):** **`385,8 transações/segundo`**.
-* **Capacidade medida do motor Python (`13.895 req/s` em 1 worker local):** suporta **`36,0×`** o pico de 5× da população inteira em termos de CPU pura do modelo (em produção na nuvem, múltiplas réplicas são usadas por **redundância, rede e isolamento multi-zona**, não por limitação do motor SoA/ONNX).
-* **Capacidade do monitor de *drift* (`35.338.922 eventos/s`):** calcular o PSI das **200 milhões de transações mensais inteiras** levaria apenas **`5,66 segundos`** de processamento numérico em CPU de 12 threads.
+De acordo com [BRAINSTORMING.md](../.docs/BRAINSTORMING.md), a operação nacional da XYZ processa **200.000.000 transações/mês**. Antes de detalhar as contas, veja o significado e a origem de cada valor utilizado na simulação:
+
+* **`200.000.000` transações/mês:** volume mensal total da XYZ somando autorizações de cartão, Pix, boletos, concessão de crédito e liquidações.
+* **`2.592.000 s` (segundos em 1 mês de 30 dias):** obtido por `30 dias × 24 horas/dia × 60 minutos/hora × 60 segundos/minuto = 30 × 86.400 s = 2.592.000 s`.
+* **`5×` (multiplicador de pico):** fator de dimensionamento que representa janelas de alta concorrência (horário de almoço, pagamento de salários, Black Friday) sobre a média uniforme 24/7.
+* **`13.895 req/s` (vazão medida do worker):** capacidade de inferência em 1 worker CPU medida diretamente no `bench_engine.py` ao longo de `5.000` chamadas sequenciais (`OnlineFeatureStoreSoA + OnnxWorker`).
+* **`35.338.922 eventos/s` (vazão medida do monitor de drift):** taxa paralela em 12 threads via Numba (`compute_zone_psi_numba`) observada no `bench_engine.py` ao varrer `1.000.000` de eventos em `28.297 ms` nas `12` zonas da RMSP.
+
+Cálculos passo a passo a partir desses valores:
+* **Taxa média contínua (30 dias):** `200.000.000 / 2.592.000 s = 77,1605 ≈ 77,2 transações/segundo`.
+* **Taxa de pico estimado (5× a média sem arredondamento):** `77,1605 × 5 = 385,802 ≈ 385,8 transações/segundo`.
+* **Capacidade medida do motor Python (`13.895 req/s` em 1 worker local):** `13.895 / 385,802 = 36,02 ≈ 36,0×` o pico de 5× da população inteira em termos de CPU pura do modelo (em produção na nuvem, múltiplas réplicas são usadas por **redundância, rede e isolamento multi-zona**, não por limitação do motor SoA/ONNX).
+* **Capacidade do monitor de *drift* (`35.338.922 eventos/s`):** `200.000.000 / 35.338.922 = 5,659 ≈ 5,66 segundos` de processamento numérico em CPU de 12 threads para calcular o PSI das **200 milhões de transações mensais inteiras**.
 
 ### 2.3 O que Esses Números Significam na Prática?
 * **O que é `p50`, `p95` e `p99`?**
