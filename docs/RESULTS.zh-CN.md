@@ -66,6 +66,17 @@
 * **为什么 `Peak RSS = 335.3 MiB` 非常安全？**
   * 即使在同时加载完整基准测试栈（`Polars`、`NumPy`、`Numba`、`scikit-learn`、`skl2onnx` 与 `ONNX Runtime`）并在内存中处理 `1,000,000` 条漂移监控记录时，内存峰值也仅约 **~335 MiB**（仅占笔记本 `~5–7 GiB` 可用内存的约 6%）。
 
+#### 2.3 节的延迟与内存指标在真实生产中是否可行？
+**简短结论：作为单副本计算与容器资源画像完全可行；但如果指望单进程在内存中扛住 6,500 万实体或在公网端到端跑出 `0.160 ms`，则不可行。**
+
+* **真实生产中可行的部分：**
+  * **在 `10 ms` worker 预算中节省超过 `98%`（`0.160 ms p99`）**，为 VPC 内网、Control Plane 校验以及 Redis 特征读取留出了满足 `< 50 ms` 总 SLA 的真实空间。
+  * **单 worker `~335 MiB RSS`** 证明无状态 Python 推理副本可以轻松装入 **`512 MiB – 1 GiB` 的轻量纯 CPU 容器**（ECS Fargate / Cloud Run / Azure Container Apps），让水平自动扩缩容成本极低。
+* **无法照搬上线的部分（及原因）：**
+  1. **内存态 `0.160 ms p99` 不等于真实端到端 `p99`：** 真实请求会叠加负载均衡/TLS（`5–15 ms`）、Control Plane（`2–8 ms`）、Redis RTT（`1–2 ms`）、HTTP 序列化以及并发排队（`bun run demo` 单次本地 HTTP 为 `8.55 ms`；单 worker `c=20` 下升至 `147.10 ms`）。
+  2. **`335.3 MiB RSS` 对应 `50,000` 个模拟实体，而非 `6,500 万` 客户：** 把 6,500 万客户的滑动窗口全部放在 Python 内存中既塞不进 `512 MiB` 容器，也无法在多副本间同步。生产环境中必须**把在线特征迁出至共享 Redis**，并**将百万行级 Numba 漂移扫描拆入独立批处理任务**，从而让在线推理副本保持轻量与无状态。
+  3. **自动扩容时的预热（Warmup）要求：** `bench_engine.py` 在计时前先跑了 `100` 次预热；云端新拉起的副本必须通过带预热的 *readiness probe* 后再接入真实结账流量，避免冷启动拉高 `p99`。
+
 ### 2.4 测量方法（`bench_engine.py`）
 1. 在 `3,000` 条合成样本上训练 `HistGradientBoostingClassifier`，并通过 `skl2onnx` 导出为 `model.onnx`（`zipmap=False`，`ir_version=10`）。
 2. 向 `OnlineFeatureStoreSoA` 填充 `1,000` 个实体，并执行 `100` 次预热请求（*warmup*）以稳定缓存与 JIT。

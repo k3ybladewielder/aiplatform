@@ -66,6 +66,17 @@ Cálculos passo a passo a partir desses valores:
 * **Por que `Peak RSS = 335.3 MiB` é seguro?**
   * Mesmo executando o benchmark completo (`Polars`, `NumPy`, `Numba`, `scikit-learn`, `skl2onnx` e `ONNX Runtime`) com `1.000.000` de registros em memória para o monitor de *drift*, o pico de memória ficou em **~335 MiB** (~6% da margem livre de `~5–7 GiB` do notebook).
 
+#### Os Números de Latência e Memória da Seção 2.3 São Viáveis em Produção Real?
+**Resposta curta: Sim como meta de computação e footprint por réplica; Não se você esperar que 1 processo guarde 65M de clientes em RAM ou entregue `0.160 ms` pela internet.**
+
+* **O que É viável em produção real:**
+  * **Sobrar mais de `98%` do orçamento de `10 ms` do worker (`0.160 ms p99`)** abre folga real para rede VPC, checagens do Control Plane e leitura no Redis dentro do SLA total `< 50 ms`.
+  * **`~335 MiB RSS` por worker** comprova que uma réplica Python *stateless* cabe com folga em **containers CPU-only enxutos de `512 MiB – 1 GiB`** (ECS Fargate / Cloud Run / Azure Container Apps), barateando o *autoscaling* horizontal.
+* **O que NÃO é viável como está (e por quê):**
+  1. **`0.160 ms p99` em memória não é o `p99` ponta a ponta real:** chamadas reais somam Load Balancer/TLS (`5–15 ms`), Control Plane (`2–8 ms`), RTT do Redis (`1–2 ms`), serialização HTTP e fila de concorrência (`8.55 ms` em 1 chamada HTTP local no `bun run demo`; `147.10 ms` sob `c=20` em 1 worker).
+  2. **`335.3 MiB RSS` cobre `50.000` entidades simuladas, não `65M` de clientes:** manter janelas móveis de `65M` de clientes na RAM do Python não cabe em um container de `512 MiB` nem sincroniza entre réplicas. Em produção, **o estado online sai para o Redis compartilhado**, e **varreduras de drift em 1M+ linhas rodam em jobs batch separados** — mantendo as réplicas de serving leves e *stateless*.
+  3. **Necessidade de *warmup* no autoscaling:** o `bench_engine.py` aquece caches com `100` chamadas antes de cronometrar; réplicas novas na nuvem precisam passar por *readiness probe* com aquecimento antes de receber tráfego de checkout para evitar picos de *cold start* no `p99`.
+
 ### 2.4 Como Foi Medido (`bench_engine.py`)
 1. Treina um `HistGradientBoostingClassifier` em `3.000` amostras sintéticas e exporta para `model.onnx` via `skl2onnx` (`zipmap=False`, `ir_version=10`).
 2. Popula `OnlineFeatureStoreSoA` com `1.000` entidades e executa `100` requisições de aquecimento (*warmup*) para estabilizar cache e JIT.

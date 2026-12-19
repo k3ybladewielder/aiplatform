@@ -66,6 +66,17 @@ Step-by-step calculations from these values:
 * **Why is `Peak RSS = 335.3 MiB` safe?**
   * Even while running the full benchmark (`Polars`, `NumPy`, `Numba`, `scikit-learn`, `skl2onnx`, and `ONNX Runtime`) with `1,000,000` records in memory for the drift monitor, peak memory stayed around **~335 MiB** (~6% of the laptop's `~5–7 GiB` free headroom).
 
+#### Are Section 2.3's Latency and Memory Numbers Viable in Real Production?
+**Short answer: Yes as per-replica compute & container footprint targets, No if you expect 1 process to keep 65M entities in RAM or deliver `0.160 ms` over the internet.**
+
+* **What IS viable in real production:**
+  * **Leaving `98%+` of the `10 ms` worker budget unused (`0.160 ms p99`)** gives real-world headroom for VPC networking, Control Plane checks, and Redis feature reads inside the `< 50 ms` total SLA.
+  * **`~335 MiB RSS` per worker** proves that a stateless Python inference replica fits cleanly into lean **`512 MiB – 1 GiB` CPU-only containers** (ECS Fargate / Cloud Run / Azure Container Apps), keeping horizontal autoscaling cheap.
+* **What is NOT viable as-is (and why):**
+  1. **In-memory `0.160 ms p99` is not end-to-end production `p99`:** real calls add Load Balancer/TLS (`5–15 ms`), Control Plane (`2–8 ms`), Redis RTT (`1–2 ms`), HTTP serialization, and concurrency queueing (`8.55 ms` on 1 local HTTP call in `bun run demo`; `147.10 ms` under `c=20` on 1 worker).
+  2. **`335.3 MiB RSS` covers `50,000` simulated entities, not `65M` customers:** keeping `65M` customer rolling windows inside Python RAM does not fit a `512 MiB` container and cannot stay consistent across replicas. In production, **online feature state moves to shared Redis**, while **1M+ row Numba drift scans run in separate batch jobs**—keeping each serving replica stateless and lightweight.
+  3. **Warmup requirement on autoscaling:** `bench_engine.py` warms caches with `100` calls before measuring; new production replicas must pass a warmup readiness probe before taking live checkout traffic to avoid cold-start `p99` spikes.
+
 ### 2.4 How It Was Measured (`bench_engine.py`)
 1. Trains a `HistGradientBoostingClassifier` on `3,000` synthetic samples and exports to `model.onnx` via `skl2onnx` (`zipmap=False`, `ir_version=10`).
 2. Populates `OnlineFeatureStoreSoA` with `1,000` entities and runs `100` warmup requests to stabilize caches and JIT.
