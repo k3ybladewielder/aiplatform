@@ -45,7 +45,8 @@
 10. **静态质量与安全分析：** 圈复杂度检查（`ruff C901 <= 10`）确保函数短小且易于充分测试；SAST（`bandit`）排查 Python 安全隐患（如 SQL 注入、`eval`、硬编码密钥）；Dead Code 检测（`vulture`）识别未使用的函数、变量或导入。
 11. **变异测试（`mutmut`）：** 通过人为修改代码操作符（如 `==` → `!=`、`if A:` → `if not A:`）衡量测试套件是否真正能够捕获细微逻辑缺陷。
 12. **HTTP 并发压测（[load_http_bench.ts](../services/control-plane/tests/load_http_bench.ts) 与 [load_k6.js](../services/control-plane/tests/load_k6.js)）：** 通过真实 HTTP 链路（`Control Plane TS → FastAPI Python`）发起并发批量请求（`concurrency=20`），测量网络排队下的表现。
-13. **CI 质量门禁（[quality-gate.yml](../.github/workflows/quality-gate.yml)）：** 在两个服务中自动执行所有静态检查、SAST、死代码扫描与分支覆盖率校验。
+13. **测试影响分析 — TIA（[run_tia.py](../services/ml-engine/scripts/run_tia.py)、[test_tia_runner.py](../services/ml-engine/tests/test_tia_runner.py) 与 `vitest --changed`）：** 在 Python 侧基于 AST 构建静态反向依赖图，在 TypeScript 侧利用 Vitest 原生 Git 变更图，使 PR 与本地迭代**仅运行受变更文件影响的测试**（当共享契约或清单文件变更时自动回退为全量测试）。
+14. **CI 质量门禁（[quality-gate.yml](../.github/workflows/quality-gate.yml)）：** 自动化执行静态检查、SAST、死代码扫描、`pull_request` 阶段的选择性 TIA 测试，以及合入 `main` 时的全量 `>= 80%` 分支覆盖率校验。
 
 ---
 
@@ -77,3 +78,12 @@
 * **结果含义：**
   * 实测吞吐量（`438.7 req/s`）已经超过 XYZ 5× 峰值（`385,8 req/s`），**但**当 `20` 个并发请求在单个同步 worker 前排队时，尾延迟会从 `0.160 ms` 上升至 `147.10 ms`。
   * **工程结论：** 这一实测结果直接印证了为何部署到云端（[HOW-SCALE-TO-CLOUD.zh-CN.md](./HOW-SCALE-TO-CLOUD.zh-CN.md)）时要在负载均衡器后运行**多个 `ml-engine` 副本**：瓶颈并不在于 ONNX 模型推理本身，而在于单进程本地环境下的连接排队。
+
+### 3.6 测试影响分析（TIA）—— 选择性执行与工程收益
+* **工作原理：**
+  * **Python（`services/ml-engine/scripts/run_tia.py`）：** 使用 Python `ast` 模块解析 `src/` 与 `tests/`，结合 `git diff` 构建传递性反向依赖图。修改 `engine/drift_kernels.py` 时仅运行 `test_phase4_drift.py`；仅修改 `docs/` 时直接跳过 `pytest`；修改共享契约或清单（`pyproject.toml`、`uv.lock`、`contracts/prediction.schema.json`）时自动触发全量覆盖率套件。
+  * **TypeScript（`services/control-plane`）：** 执行 `vitest run --changed <baseRef> --passWithNoTests`，利用 Vitest 模块图跳过未受影响的测试。
+* **核心工程收益：**
+  * **极速反馈：** 局部代码修改无需重跑无关的 ONNX 训练或 `Hypothesis` 随机生成套件，大幅缩短本地与 PR 反馈周期。
+  * **降低 CI 算力浪费：** 纯文档 PR 或单服务修改不会在未改动代码上空耗 Runner 资源。
+  * **兼顾安全与无盲区：** 传递依赖图能捕获间接调用方（如修改 `domain/feature_catalog.py` 仍会触发 `test_phase2_parity.py` 与 `test_contract_and_coverage.py`），而 `main` 分支的 `push` 门禁依然强制执行完整的 `>= 80%` 分支覆盖率。

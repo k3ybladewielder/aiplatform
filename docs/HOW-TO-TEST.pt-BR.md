@@ -90,6 +90,17 @@ bun run test:cov
   mutmut run --paths-to-mutate=src/aiplatform_ml/transformations/validation.py --runner="python -m pytest -x -q tests/test_contract_and_coverage.py"
   mutmut results
   ```
+* **Test Impact Analysis — TIA (Rodar testes apenas sobre o código alterado):**
+  ```bash
+  # Python (grafo de dependências reversas via AST contra origin/main)
+  cd cases/aiplatform/services/ml-engine && source .venv/bin/activate
+  NUMBA_DISABLE_JIT=1 python scripts/run_tia.py --base origin/main
+
+  # TypeScript (grafo de módulos do Vitest contra origin/main)
+  cd cases/aiplatform/services/control-plane
+  bun run test:tia
+  ```
+  *Por que usar TIA?* Em PRs e edições locais rápidas, o TIA pula suítes não afetadas (ex.: não roda testes Python quando apenas `docs/` mudam), mantendo execução automática de dependentes transitivos e fallback para a suíte completa quando `contracts/prediction.schema.json` ou manifestos mudam.
 
 ---
 
