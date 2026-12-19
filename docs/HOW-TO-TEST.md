@@ -90,6 +90,17 @@ bun run test:cov
   mutmut run --paths-to-mutate=src/aiplatform_ml/transformations/validation.py --runner="python -m pytest -x -q tests/test_contract_and_coverage.py"
   mutmut results
   ```
+* **Test Impact Analysis — TIA (Run tests only on changed code):**
+  ```bash
+  # Python (uses AST reverse-dependency graph vs origin/main)
+  cd cases/aiplatform/services/ml-engine && source .venv/bin/activate
+  NUMBA_DISABLE_JIT=1 python scripts/run_tia.py --base origin/main
+
+  # TypeScript (uses Vitest module graph vs origin/main)
+  cd cases/aiplatform/services/control-plane
+  bun run test:tia
+  ```
+  *Why use TIA?* On PRs and fast local edits, TIA skips unaffected suites (e.g., skipping Python tests when only `docs/` change) while still triggering transitive dependents and falling back to the full suite if `contracts/prediction.schema.json` or dependency manifests change.
 
 ---
 

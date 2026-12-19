@@ -45,7 +45,8 @@ This document catalogs **all original tests and newly added tests** (based on `q
 10. **Static Quality & Security Analysis:** Cyclomatic complexity (`ruff C901 <= 10`) keeping functions short and testable; SAST (`bandit`) scanning Python for vulnerabilities (e.g., SQL injection, `eval`, hardcoded secrets); and Dead Code (`vulture`) detecting unused functions, variables, or imports.
 11. **Mutation Testing (`mutmut`):** Perturbs code operators (`==` → `!=`, `if A:` → `if not A:`) to verify whether tests genuinely catch subtle defects.
 12. **Concurrent HTTP Load ([load_http_bench.ts](../services/control-plane/tests/load_http_bench.ts) & [load_k6.js](../services/control-plane/tests/load_k6.js)):** Fires concurrent batches (`concurrency=20`) over real HTTP (`Control Plane TS → FastAPI Python`) to measure behavior under network queuing.
-13. **CI Quality Gate ([quality-gate.yml](../.github/workflows/quality-gate.yml)):** Automates all static checks, SAST, dead code detection, and branch coverage across both services.
+13. **Test Impact Analysis — TIA ([run_tia.py](../services/ml-engine/scripts/run_tia.py), [test_tia_runner.py](../services/ml-engine/tests/test_tia_runner.py), & `vitest --changed`):** Builds a static AST reverse-dependency graph in Python and uses Vitest's native Git diff graph in TypeScript so pull requests and local iterations run **only the tests impacted by changed files** (falling back to the full suite automatically if shared contracts or manifests change).
+14. **CI Quality Gate ([quality-gate.yml](../.github/workflows/quality-gate.yml)):** Automates static checks, SAST, dead code detection, TIA selective test runs on `pull_request`, and full `>= 80%` branch coverage on `push` to `main`.
 
 ---
 
@@ -77,3 +78,12 @@ This document catalogs **all original tests and newly added tests** (based on `q
 * **What the results mean:**
   * Observed throughput (`438.7 req/s`) already exceeds XYZ's 5× population peak (`385.8 req/s`), **however** tail latency rises from `0.160 ms` to `147.10 ms` when `20` concurrent calls queue on a single synchronous worker.
   * **Engineering takeaway:** this result empirically proves why, when scaling to the cloud ([HOW-SCALE-TO-CLOUD.md](./HOW-SCALE-TO-CLOUD.md)), we run **multiple `ml-engine` replicas** behind a Load Balancer: the bottleneck is not the ONNX model, but connection queuing in a single local process.
+
+### 3.6 Test Impact Analysis (TIA) — Selective Execution & Benefits
+* **How it works:**
+  * **Python (`services/ml-engine/scripts/run_tia.py`):** parses `src/` and `tests/` with Python's `ast` module to build a transitive reverse-dependency graph against `git diff`. Editing `engine/drift_kernels.py` runs only `test_phase4_drift.py`; editing `docs/` skips `pytest` entirely; editing shared manifests (`pyproject.toml`, `uv.lock`, `contracts/prediction.schema.json`) automatically triggers the full coverage suite.
+  * **TypeScript (`services/control-plane`):** runs `vitest run --changed <baseRef> --passWithNoTests`, leveraging Vitest's module graph to skip unaffected test suites.
+* **Key engineering benefits:**
+  * **Faster developer and PR feedback:** localized edits finish verification in sub-second to a few seconds instead of re-running unrelated ONNX training or property-based generation suites.
+  * **Lower CI compute waste:** documentation-only or single-service PRs do not burn runners on untouched code.
+  * **Safety without blind spots:** transitive graph resolution catches indirect callers (e.g., changing `domain/feature_catalog.py` still triggers `test_phase2_parity.py` and `test_contract_and_coverage.py`), while `push` to `main` still enforces full `>= 80%` branch coverage.

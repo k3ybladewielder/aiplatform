@@ -45,7 +45,8 @@ Este documento cataloga **todos os testes originais e os novos testes adicionado
 10. **Análises Estáticas de Qualidade & Segurança:** Complexidade Ciclomática (`ruff C901 <= 10`) garantindo funções curtas e testáveis; SAST (`bandit`) buscando vulnerabilidades em Python (ex.: SQL injection, `eval`, segredos); e Dead Code (`vulture`) identificando funções, variáveis ou imports sem uso.
 11. **Teste de Mutação (`mutmut`):** Altera operadores do código (`==` → `!=`, `if A:` → `if not A:`) para medir se os testes realmente detectam defeitos sutis.
 12. **Carga HTTP Concorrente ([load_http_bench.ts](../services/control-plane/tests/load_http_bench.ts) & [load_k6.js](../services/control-plane/tests/load_k6.js)):** Dispara lotes simultâneos (`concurrency=20`) através de HTTP real (`Control Plane TS → FastAPI Python`) para medir comportamento sob fila de rede.
-13. **CI Quality Gate ([quality-gate.yml](../.github/workflows/quality-gate.yml)):** Automatiza todos os checks estáticos, SAST, dead code e branch coverage em ambos os serviços.
+13. **Test Impact Analysis — TIA ([run_tia.py](../services/ml-engine/scripts/run_tia.py), [test_tia_runner.py](../services/ml-engine/tests/test_tia_runner.py) & `vitest --changed`):** Constrói um grafo estático de dependências reversas via AST em Python e usa o grafo nativo de diff do Vitest em TypeScript para que PRs e iterações locais executem **apenas os testes impactados pelos arquivos alterados** (voltando para a suíte completa automaticamente se contratos compartilhados ou manifestos mudarem).
+14. **CI Quality Gate ([quality-gate.yml](../.github/workflows/quality-gate.yml)):** Automatiza checks estáticos, SAST, dead code, execução seletiva via TIA em `pull_request` e branch coverage `>= 80%` completo em `push` na `main`.
 
 ---
 
@@ -77,3 +78,12 @@ Este documento cataloga **todos os testes originais e os novos testes adicionado
 * **O que os resultados significam:**
   * A vazão observada (`438.7 req/s`) já supera o pico de 5× da população XYZ (`385,8 req/s`), **porém** a latência de cauda sobe de `0.160 ms` para `147.10 ms` quando `20` chamadas concorrentes enfileiram em um único worker síncrono.
   * **Conclusão de engenharia:** o resultado comprova na prática por que, ao subir para nuvem ([HOW-SCALE-TO-CLOUD.pt-BR.md](./HOW-SCALE-TO-CLOUD.pt-BR.md)), rodamos **múltiplas réplicas do `ml-engine`** atrás do Load Balancer: o gargalo não é o modelo ONNX, e sim a fila de conexões em um processo único local.
+
+### 3.6 Test Impact Analysis (TIA) — Execução Seletiva e Benefícios
+* **Como funciona:**
+  * **Python (`services/ml-engine/scripts/run_tia.py`):** analisa `src/` e `tests/` com o módulo `ast` do Python para montar um grafo transitivo de dependências reversas sobre o `git diff`. Alterar `engine/drift_kernels.py` roda apenas `test_phase4_drift.py`; alterar `docs/` pula o `pytest`; alterar manifestos ou contratos compartilhados (`pyproject.toml`, `uv.lock`, `contracts/prediction.schema.json`) aciona automaticamente toda a suíte com cobertura.
+  * **TypeScript (`services/control-plane`):** executa `vitest run --changed <baseRef> --passWithNoTests`, usando o grafo de módulos do Vitest para ignorar testes não afetados.
+* **Principais benefícios de engenharia:**
+  * **Feedback muito mais rápido em PRs e no dia a dia:** mudanças localizadas rodam em fração do tempo, sem reexecutar treinos ONNX ou geração aleatória do `Hypothesis` em módulos intactos.
+  * **Economia de computação no CI:** PRs exclusivos de documentação ou de um único serviço não consomem minutos de runner à toa.
+  * **Segurança sem pontos cegos:** o grafo transitivo garante que alterações indiretas (como editar `domain/feature_catalog.py`) continuem disparando todos os testes dependentes (`test_phase2_parity.py`, `test_contract_and_coverage.py`), enquanto o `push` na `main` mantém a checagem completa de `>= 80%` de cobertura de ramos.

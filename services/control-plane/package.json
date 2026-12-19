@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:tia": "vitest run --changed --passWithNoTests",
     "test:cov": "vitest run --coverage",
     "build": "tsc",
     "start": "bun run src/index.ts",

@@ -90,6 +90,17 @@ bun run test:cov
   mutmut run --paths-to-mutate=src/aiplatform_ml/transformations/validation.py --runner="python -m pytest -x -q tests/test_contract_and_coverage.py"
   mutmut results
   ```
+* **测试影响分析 — TIA（仅针对改动代码运行相关测试）：**
+  ```bash
+  # Python（基于 AST 反向依赖图对比 origin/main）
+  cd cases/aiplatform/services/ml-engine && source .venv/bin/activate
+  NUMBA_DISABLE_JIT=1 python scripts/run_tia.py --base origin/main
+
+  # TypeScript（利用 Vitest 模块图对比 origin/main）
+  cd cases/aiplatform/services/control-plane
+  bun run test:tia
+  ```
+  *为什么使用 TIA？* 在 PR 和本地快速迭代中，TIA 会自动跳过未受影响的套件（例如仅修改 `docs/` 时跳过 Python 测试），同时保留传递依赖追踪；若 `contracts/prediction.schema.json` 或依赖清单变更，则自动回退为全量测试。
 
 ---
 
