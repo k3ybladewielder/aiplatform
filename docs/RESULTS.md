@@ -46,6 +46,18 @@ Step-by-step calculations from these values:
 * **Measured Python engine capacity (`13,895 req/s` on 1 local worker):** `13,895 / 385.802 = 36.02 ≈ 36.0×` the 5× peak of the entire population in pure model CPU compute (in cloud production, multiple replicas are deployed for **redundancy, network concurrency, and multi-zone isolation**, not due to a SoA/ONNX engine bottleneck).
 * **Drift monitor capacity (`35,338,922 events/s`):** `200,000,000 / 35,338,922 = 5.659 ≈ 5.66 seconds` of numerical processing on a 12-thread CPU to compute PSI across all **200 million monthly transactions**.
 
+#### Is This Viable in a Real-World Production Scenario?
+**Short answer: Yes for the CPU-only compute architecture, No for running it as a single in-memory Python process.** Here is why:
+
+* **What IS viable in real production (Compute & Cost):**
+  * `0.160 ms p99` (`13,895 req/s`) and `5.66 s` for `200M` drift math evaluations prove that **model inference and statistical drift kernels are not the bottleneck** at `385.8 req/s` 5× peak. A real fintech at XYZ's scale can run tabular fraud/credit models on **CPU-only cloud instances** without paying for idle GPUs.
+* **What is NOT viable as-is (and why a single worker fails in production):**
+  1. **HTTP concurrency queueing (`0.160 ms` vs. `147.10 ms`):** `13,895 req/s` measures sequential in-process Python calls. Under real HTTP (`load_http_bench.ts`, `c=20` against 1 `uvicorn` worker), `p99` jumped to **`147.10 ms`** (above the `50 ms` SLA) because connections queue on one process.
+  2. **Non-shared, non-durable feature RAM:** `OnlineFeatureStoreSoA` works for `50,000` simulated entities inside one process, **not** for `65M` customers across multiple replicas or restarts. Production requires **managed Redis** (`+1–2 ms` RTT) so all stateless replicas read consistent state.
+  3. **Real-world network budget & Multi-AZ HA:** real POS/checkout calls add Load Balancer, TLS, and VPC hops (`5–15 ms`) plus Control Plane checks (`2–5 ms`), and surviving host/AZ failures requires **at least 2–3+ replicas across Availability Zones**.
+  4. **Object-storage I/O for 200M drift rows:** `5.66 s` is **pure RAM compute**; reading `200M` Parquet rows from S3/GCS/ADLS takes minutes of I/O unless scheduled as incremental hourly/daily micro-batches.
+* **Verdict:** the architecture is **production-viable and highly cost-effective** when deployed as **horizontal CPU-only stateless replicas + shared Redis + incremental Object Storage jobs** (see [HOW-SCALE-TO-CLOUD.md](./HOW-SCALE-TO-CLOUD.md)).
+
 ### 2.3 What Do These Numbers Mean in Practice?
 * **What are `p50`, `p95`, and `p99`?**
   * `p50 = 0.060 ms`: half of the `5,000` predictions took at most **60 microseconds**.

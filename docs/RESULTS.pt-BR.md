@@ -46,6 +46,18 @@ Cálculos passo a passo a partir desses valores:
 * **Capacidade medida do motor Python (`13.895 req/s` em 1 worker local):** `13.895 / 385,802 = 36,02 ≈ 36,0×` o pico de 5× da população inteira em termos de CPU pura do modelo (em produção na nuvem, múltiplas réplicas são usadas por **redundância, rede e isolamento multi-zona**, não por limitação do motor SoA/ONNX).
 * **Capacidade do monitor de *drift* (`35.338.922 eventos/s`):** `200.000.000 / 35.338.922 = 5,659 ≈ 5,66 segundos` de processamento numérico em CPU de 12 threads para calcular o PSI das **200 milhões de transações mensais inteiras**.
 
+#### Isso é Viável em um Cenário Real de Produção?
+**Resposta curta: Sim para a arquitetura de computação CPU-only; Não se rodar como um único processo Python em memória.** Eis o porquê:
+
+* **O que É viável em produção real (Computação & Custo):**
+  * `0.160 ms p99` (`13.895 req/s`) e `5,66 s` de matemática de *drift* para `200M` de eventos provam que **a inferência do modelo e os kernels estatísticos não são o gargalo** frente ao pico de `385,8 req/s`. Uma fintech real na escala da XYZ consegue servir modelos tabulares de fraude/crédito em **instâncias CPU-only na nuvem**, sem gastar com GPUs ociosas.
+* **O que NÃO é viável como está (e por que 1 worker não sustenta o Brasil sozinho):**
+  1. **Fila de concorrência HTTP (`0.160 ms` vs. `147.10 ms`):** `13.895 req/s` mede chamadas sequenciais dentro do processo Python. Sob HTTP real (`load_http_bench.ts`, `c=20` contra 1 worker `uvicorn`), o `p99` subiu para **`147.10 ms`** (estourando o SLA de `50 ms`) pelo enfileiramento de conexões em um único processo.
+  2. **Estado de features não compartilhado e volátil:** o `OnlineFeatureStoreSoA` atende `50.000` entidades simuladas na RAM de 1 processo, **não** `65M` de clientes entre múltiplas réplicas ou reinícios. Produção exige **Redis gerenciado** (`+1–2 ms` de RTT) para que réplicas *stateless* leiam estado consistente.
+  3. **Latência de rede real & Alta Disponibilidade Multi-AZ:** chamadas reais de maquininhas/checkout somam Load Balancer, TLS e rede VPC (`5–15 ms`), além do Control Plane (`2–5 ms`), e tolerância a falhas de host/zona exige **no mínimo 2–3+ réplicas em Zonas de Disponibilidade distintas**.
+  4. **I/O em Object Storage para 200M linhas:** os `5,66 s` medem **apenas cálculo em memória**; ler `200M` linhas Parquet do S3/GCS/ADLS consome minutos de I/O, exigindo execução incremental em micro-lotes horários/diários.
+* **Veredito:** a arquitetura é **totalmente viável e econômica em produção** quando implantada como **réplicas horizontais *stateless* CPU-only + Redis compartilhado + jobs incrementais em Object Storage** (detalhado em [HOW-SCALE-TO-CLOUD.pt-BR.md](./HOW-SCALE-TO-CLOUD.pt-BR.md)).
+
 ### 2.3 O que Esses Números Significam na Prática?
 * **O que é `p50`, `p95` e `p99`?**
   * `p50 = 0.060 ms`: metade das `5.000` predições levou no máximo **60 microssegundos**.
