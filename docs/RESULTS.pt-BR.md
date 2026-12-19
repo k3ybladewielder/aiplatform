@@ -64,7 +64,8 @@ Cálculos passo a passo a partir desses valores:
   * `p99 = 0.160 ms`: **99% das `5.000` predições** terminaram em **160 microssegundos**.
   * **Por que isso importa:** O orçamento do worker Python é `<= 10 ms` dentro do SLA total de `50 ms`. Sobrar mais de `98%` desse tempo garante margem ampla para rede, serialização HTTP e o Control Plane TypeScript.
 * **Por que `Peak RSS = 335.3 MiB` é seguro?**
-  * Mesmo executando o benchmark completo (`Polars`, `NumPy`, `Numba`, `scikit-learn`, `skl2onnx` e `ONNX Runtime`) com `1.000.000` de registros em memória para o monitor de *drift*, o pico de memória ficou em **~335 MiB** (~6% da margem livre de `~5–7 GiB` do notebook).
+  * **Zero risco de *swap* ou *OOM Killer* no notebook:** se o processo ultrapassasse os `~5–7 GiB` livres, o Linux começaria a paginar para os `2,0 GiB` de *swap* em disco (destruindo a latência `p99`) ou acionaria o **OOM Killer** para derrubar a aplicação. Ficar em `335.3 MiB` (~6% da RAM livre), mesmo com todo o stack carregado (`Polars`, `NumPy`, `Numba`, `scikit-learn`, `skl2onnx`, `ONNX Runtime`) e `1.000.000` de registros em memória, mantém `> 94%` da RAM intacta e elimina paginação.
+  * **Dimensionamento previsível em containers de nuvem:** como os buffers são pré-alocados (`_in_buf`, `_out_buf`) e não crescem a cada requisição, o consumo não sofre picos inesperados sob carga — evitando reinícios por **`OOMKilled` (`exit 137`)** em containers enxutos de `512 MiB – 1 GiB`.
 
 #### Os Números de Latência e Memória da Seção 2.3 São Viáveis em Produção Real?
 **Resposta curta: Sim como meta de computação e footprint por réplica; Não se você esperar que 1 processo guarde 65M de clientes em RAM ou entregue `0.160 ms` pela internet.**

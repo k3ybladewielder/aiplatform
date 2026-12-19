@@ -64,7 +64,8 @@ Step-by-step calculations from these values:
   * `p99 = 0.160 ms`: **99% of the `5,000` predictions** completed within **160 microseconds**.
   * **Why it matters:** The Python worker budget is `<= 10 ms` inside the `50 ms` total SLA. Leaving over `98%` of that budget unused provides wide headroom for networking, HTTP serialization, and the TypeScript Control Plane.
 * **Why is `Peak RSS = 335.3 MiB` safe?**
-  * Even while running the full benchmark (`Polars`, `NumPy`, `Numba`, `scikit-learn`, `skl2onnx`, and `ONNX Runtime`) with `1,000,000` records in memory for the drift monitor, peak memory stayed around **~335 MiB** (~6% of the laptop's `~5–7 GiB` free headroom).
+  * **No OS swapping or OOM kills on the laptop:** exceeding the laptop's `~5–7 GiB` free RAM forces Linux to page into the `2.0 GiB` swap file (spiking tail latency by orders of magnitude) or triggers the **OOM Killer** to terminate the process. Staying at `335.3 MiB` (~6% of free RAM) even with the entire ML/data stack (`Polars`, `NumPy`, `Numba`, `scikit-learn`, `skl2onnx`, `ONNX Runtime`) and `1,000,000` drift rows loaded leaves `> 94%` of RAM untouched—zero swap pressure.
+  * **Predictable container sizing in production:** because buffers are pre-allocated (`_in_buf`, `_out_buf`) rather than growing per request, memory stays bounded instead of leaking or spiking under load—preventing **`OOMKilled` (`exit 137`)** evictions in lean `512 MiB – 1 GiB` cloud containers.
 
 #### Are Section 2.3's Latency and Memory Numbers Viable in Real Production?
 **Short answer: Yes as per-replica compute & container footprint targets, No if you expect 1 process to keep 65M entities in RAM or deliver `0.160 ms` over the internet.**
